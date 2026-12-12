@@ -1,4 +1,4 @@
-name = "Balanced"
-description = "Conservative recommendations. Nothing is applied by this profile."
+name = "Сбалансированный"
+description = "Осторожные рекомендации. Этот профиль ничего не применяет автоматически."
 risk = "low"
 status = "planned"
