@@ -27,10 +27,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add crates
+          git add crates Cargo.lock
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
-            git commit -m "Apply rustfmt"
+            git commit -m "Add Cargo.lock and apply rustfmt"
             git push
           }
       - name: Check formatting
