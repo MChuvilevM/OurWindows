@@ -3,6 +3,10 @@
 use ourwindows_core::modules::{ModuleStatus, OurWindowsModule};
 pub struct IsoBuilder;
 impl OurWindowsModule for IsoBuilder {
-    fn id(&self) -> &'static str { "iso-builder" }
-    fn status(&self) -> ModuleStatus { ModuleStatus::Planned }
+    fn id(&self) -> &'static str {
+        "iso-builder"
+    }
+    fn status(&self) -> ModuleStatus {
+        ModuleStatus::Planned
+    }
 }

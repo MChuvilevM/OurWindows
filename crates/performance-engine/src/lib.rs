@@ -3,6 +3,10 @@
 use ourwindows_core::modules::{ModuleStatus, OurWindowsModule};
 pub struct PerformanceEngine;
 impl OurWindowsModule for PerformanceEngine {
-    fn id(&self) -> &'static str { "performance-engine" }
-    fn status(&self) -> ModuleStatus { ModuleStatus::Planned }
+    fn id(&self) -> &'static str {
+        "performance-engine"
+    }
+    fn status(&self) -> ModuleStatus {
+        ModuleStatus::Planned
+    }
 }
