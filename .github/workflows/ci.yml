@@ -5,11 +5,14 @@ on:
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   validate:
+    if: github.event_name != 'pull_request'
     name: Validate workspace (Windows x64)
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: Install stable Rust
@@ -21,7 +24,7 @@ jobs:
       - name: Format Rust sources on direct pushes
         if: github.event_name == 'push'
         run: cargo fmt --all
-      - name: Commit rustfmt output
+      - name: Commit formatting and lockfile updates
         if: github.event_name == 'push'
         shell: pwsh
         run: |
@@ -30,9 +33,32 @@ jobs:
           git add crates Cargo.lock
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
-            git commit -m "Add Cargo.lock and apply rustfmt"
+            git commit -m "Format Rust sources and update Cargo.lock"
             git push
           }
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check workspace
+        run: cargo check --workspace --locked
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run tests
+        run: cargo test --workspace --locked
+      - name: Build application
+        run: cargo build -p ourwindows-app --release --locked
+
+  validate-pr:
+    if: github.event_name == 'pull_request'
+    name: Validate pull request (read-only)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check workspace
