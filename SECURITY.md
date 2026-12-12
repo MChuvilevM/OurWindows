@@ -1,16 +1,20 @@
-# Security Policy
+# Политика безопасности
 
-## Supported versions
-Security reports are accepted for the latest code on the default branch. There are no stable releases yet.
+## Поддерживаемые версии
 
-## Reporting
-Please do not publish exploitable details in a public issue. Use GitHub's private vulnerability reporting feature for this repository, if available, or contact the maintainer through the GitHub profile.
+На текущем этапе принимаются сообщения об уязвимостях в последнем состоянии кода ветки по умолчанию. Стабильных выпусков пока нет.
 
-Include affected commit/version, impact, reproduction steps and suggested mitigation. Do not include personal data or secrets.
+## Как сообщить об уязвимости
 
-## Security design
-- No telemetry by default.
-- No silent system changes or hidden privilege elevation.
-- Defender, Firewall and Windows Update remain enabled by default.
-- Future mutations must capture original values and verify rollback before execution.
-- User-provided Windows media only; no redistribution of proprietary images.
+Пожалуйста, не публикуйте сведения об эксплуатируемой уязвимости в открытом Issue. Используйте приватное сообщение об уязвимости GitHub для этого репозитория, если функция доступна, либо свяжитесь с сопровождающим проекта через его профиль GitHub.
+
+В сообщении укажите затронутую версию или commit, возможные последствия, шаги воспроизведения и предлагаемое устранение. Не прикладывайте персональные данные и секреты.
+
+## Принципы безопасности
+
+- Телеметрия по умолчанию отключена.
+- Системные изменения не выполняются скрытно.
+- Повышение привилегий должно быть явно обозначено и обосновано.
+- Защитник Windows, брандмауэр и Центр обновления Windows по умолчанию остаются включёнными.
+- Будущие операции изменения системы обязаны сохранять исходные значения и проверять возможность отката до выполнения.
+- Для создания образов используются только официальные файлы Windows, предоставленные пользователем. Проект не распространяет закрытые системные файлы.
