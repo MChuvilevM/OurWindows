@@ -1,19 +1,22 @@
-## Summary
+## Что изменено
 
-Describe what changed and why.
+Опишите задачу и внесённые изменения.
 
-## Validation
+## Проверки
+
 - [ ] cargo fmt --all -- --check
 - [ ] cargo check --workspace
 - [ ] cargo clippy --workspace --all-targets -- -D warnings
 - [ ] cargo test --workspace
 
-## Safety review
-- [ ] No hidden system changes or privilege escalation
-- [ ] Any mutation captures original values and has tested rollback
-- [ ] No security controls disabled by default
-- [ ] No telemetry or personal data collection without consent
+## Проверка безопасности
 
-## Documentation
-- [ ] README, docs and roadmap updated
-- [ ] GUI screenshots included where relevant
+- [ ] Нет скрытых системных изменений и незаметного повышения привилегий
+- [ ] Каждое изменение системы сохраняет исходные значения и имеет проверенный откат
+- [ ] Защитные механизмы Windows не отключаются по умолчанию
+- [ ] Телеметрия и сбор личных данных не добавляются без явного согласия
+
+## Документация
+
+- [ ] README, документация и план развития обновлены
+- [ ] Для изменений интерфейса приложены скриншоты
