@@ -118,7 +118,11 @@ impl OurWindowsApp {
                     &self.snapshot.logical_processors.to_string(),
                 );
                 fact(ui, "Оперативная память", &self.snapshot.memory_summary);
-                fact(ui, "Видеокарта", "Нет данных: сбор информации пока не реализован");
+                fact(
+                    ui,
+                    "Видеокарта",
+                    "Нет данных: сбор информации пока не реализован",
+                );
             });
 
         ui.add_space(18.0);
@@ -162,7 +166,10 @@ fn planned(ui: &mut egui::Ui, title: &str, description: &str) {
     ui.add_space(8.0);
     ui.label(description);
     ui.add_space(12.0);
-    ui.colored_label(egui::Color32::LIGHT_BLUE, "ЗАПЛАНИРОВАНО | Пока не реализовано");
+    ui.colored_label(
+        egui::Color32::LIGHT_BLUE,
+        "ЗАПЛАНИРОВАНО | Пока не реализовано",
+    );
 }
 
 fn main() -> eframe::Result<()> {
