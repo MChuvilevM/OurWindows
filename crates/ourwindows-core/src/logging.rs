@@ -1,4 +1,4 @@
-use tracing_subscriber::{fmt, EnvFilter};
+use tracing_subscriber::{EnvFilter, fmt};
 
 /// Инициализировать структурированное журналирование для диагностики.
 pub fn init_logging() -> Result<(), tracing::subscriber::SetGlobalDefaultError> {
