@@ -1,28 +1,28 @@
-name: Bug report
-description: Report a reproducible defect
+name: Сообщение об ошибке
+description: Сообщить о воспроизводимой проблеме
 labels: ["bug"]
 body:
   - type: textarea
     id: summary
     attributes:
-      label: What happened?
-      description: Include expected and actual behaviour.
+      label: Что произошло?
+      description: Опишите ожидаемое и фактическое поведение.
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: OurWindows version or commit
+      label: Версия OurWindows или commit
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
-      label: Windows version and hardware
+      label: Версия Windows и характеристики компьютера
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Relevant logs
-      description: Remove personal information before posting.
+      label: Журналы и сообщения об ошибках
+      description: Перед отправкой удалите персональные данные.
