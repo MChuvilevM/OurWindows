@@ -1,4 +1,4 @@
-name = "Performance"
-description = "Future performance-oriented recommendations requiring per-action review."
+name = "Производительность"
+description = "Будущие рекомендации для повышения производительности. Каждое действие требует отдельной проверки и подтверждения."
 risk = "medium"
 status = "planned"
