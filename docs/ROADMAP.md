@@ -1,37 +1,43 @@
-# Roadmap
+# План развития OurWindows
 
-## Milestone 0 — Foundation (In Development)
-- [x] Public repository and Cargo workspace layout
-- [x] Shared core contracts, configuration and logging
-- [x] Native GUI shell and initial system inventory
-- [x] CI and Windows x64 release workflow
-- [ ] Validate Windows build and commit generated Cargo.lock
-- [ ] Add GPU inventory through a documented Windows provider
-- [ ] Persist preferences and implement light/dark themes
+## Этап 0 — Фундамент (в разработке)
 
-## Milestone 1 — Read-only diagnostics
-- [ ] Service and startup inventory
-- [ ] Power-plan inspection
-- [ ] Hardware and OS compatibility report
-- [ ] Privacy-reviewed diagnostic export
+- [x] Публичный репозиторий и структура Cargo Workspace
+- [x] Контракты общего ядра, конфигурация и журналирование
+- [x] Основа графического интерфейса и начальный сбор сведений о системе
+- [x] GitHub Actions для CI и сборки Windows x64
+- [x] Фиксация зависимостей в Cargo.lock
+- [ ] Проверка сборки на Windows и исправление замечаний CI
+- [ ] Получение сведений о видеокарте через документированный Windows API
+- [ ] Сохранение настроек и полноценная светлая/тёмная темы
 
-## Milestone 2 — Reversible optimisation
-- [ ] Action catalogue with evidence, risk and privilege metadata
-- [ ] Capture original values and verify rollback before applying
-- [ ] Balanced and Performance recommendations
-- [ ] Extreme profile with explicit warning and confirmation
-- [ ] Never disable Defender, Firewall or Windows Update by default
+## Этап 1 — Диагностика без изменения системы
 
-## Milestone 3 — Benchmarking
-- [ ] CPU, RAM and disk measurements
-- [ ] Boot-time measurement with documented source
-- [ ] FPS and frametime where a supported source exists
-- [ ] 1% and 0.1% lows only when genuinely measured
-- [ ] Before/after reports with environment metadata
+- [ ] Просмотр служб и автозагрузки
+- [ ] Анализ схем электропитания
+- [ ] Отчёт о совместимости оборудования и версии Windows
+- [ ] Экспорт диагностического отчёта с учётом приватности
 
-## Milestone 4 — ISO Builder
-- [ ] Official ISO selection and provenance checks
-- [ ] Integrity verification and safe workspace management
-- [ ] DISM-based image servicing
-- [ ] Output validation and build manifest
-- [ ] No redistribution of proprietary Windows files
+## Этап 2 — Обратимая оптимизация
+
+- [ ] Каталог действий с обоснованием, риском и требованиями к привилегиям
+- [ ] Сохранение исходных значений и проверка отката до применения
+- [ ] Рекомендации для профилей «Сбалансированный» и «Производительность»
+- [ ] Экспериментальный профиль «Экстремальный» с предупреждением и явным подтверждением
+- [ ] Защитник Windows, брандмауэр и Центр обновления Windows не отключаются по умолчанию
+
+## Этап 3 — Бенчмарки
+
+- [ ] Измерение загрузки CPU, RAM и дисков
+- [ ] Измерение времени загрузки Windows с документированным источником данных
+- [ ] FPS и frametime при наличии совместимого источника
+- [ ] 1% Low и 0.1% Low только при наличии реальных измерений
+- [ ] Отчёты со сравнением до и после оптимизации и сведениями об окружении
+
+## Этап 4 — Создание ISO
+
+- [ ] Выбор официального ISO пользователя и проверка происхождения
+- [ ] Проверка целостности и безопасная организация рабочей папки
+- [ ] Обслуживание образов средствами DISM
+- [ ] Проверка результата и формирование манифеста сборки
+- [ ] Запрет на распространение чужих закрытых файлов Windows
