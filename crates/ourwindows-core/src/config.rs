@@ -5,17 +5,22 @@ use std::{fs, path::Path};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AppConfig {
+    #[serde(rename = "тема", alias = "theme")]
     pub theme: Theme,
+    #[serde(rename = "интервал_обновления_секунд", alias = "refresh_interval_seconds")]
     pub refresh_interval_seconds: u64,
+    #[serde(rename = "телеметрия_включена", alias = "telemetry_enabled")]
     pub telemetry_enabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
 pub enum Theme {
     #[default]
+    #[serde(rename = "системная", alias = "system")]
     System,
+    #[serde(rename = "светлая", alias = "light")]
     Light,
+    #[serde(rename = "тёмная", alias = "dark")]
     Dark,
 }
 
@@ -59,10 +64,27 @@ mod tests {
     }
 
     #[test]
-    fn config_round_trips() {
-        let config = AppConfig::default();
+    fn config_round_trips_in_russian() {
+        let config = AppConfig {
+            theme: Theme::Dark,
+            ..AppConfig::default()
+        };
         let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("тема = \"тёмная\""));
+        assert!(text.contains("телеметрия_включена = false"));
         let decoded: AppConfig = toml::from_str(&text).unwrap();
         assert_eq!(config, decoded);
+    }
+
+    #[test]
+    fn config_accepts_legacy_english_keys() {
+        let text = r#"
+theme = "dark"
+refresh_interval_seconds = 5
+telemetry_enabled = false
+"#;
+        let decoded: AppConfig = toml::from_str(text).unwrap();
+        assert_eq!(decoded.theme, Theme::Dark);
+        assert_eq!(decoded.refresh_interval_seconds, 5);
     }
 }
