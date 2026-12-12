@@ -55,4 +55,4 @@ This project is experimental. System tuning can affect security, reliability, co
 Read docs/CONTRIBUTING.md and CODE_OF_CONDUCT.md. Report vulnerabilities privately as described in SECURITY.md.
 
 ## Licence
-GNU General Public License v3.0 or later. See LICENSE.
+MIT License. See LICENSE.
