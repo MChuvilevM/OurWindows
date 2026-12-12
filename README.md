@@ -1,58 +1,78 @@
 # OurWindows
 
-A transparent, reversible Windows toolkit built with Rust.
+**Открытый инструмент для настройки, обслуживания и диагностики Windows на Rust.**
 
-OurWindows is an open-source project for inspecting Windows systems, applying carefully reviewed configuration changes, servicing official user-provided installation media, and measuring real performance.
+OurWindows — проект с открытым исходным кодом для анализа установленной Windows, аккуратной настройки системы, создания пользовательских установочных образов из официальных исходников и измерения производительности.
 
-> **Status: foundation in development.** This first milestone is an inspect-only desktop application. System optimisation, ISO authoring, benchmark collection and rollback execution are not implemented. Do not treat this repository as a production debloater.
+> **Текущий статус: фундамент в разработке.** На первом этапе создаётся приложение для просмотра сведений о системе. Оптимизация Windows, создание ISO, сбор бенчмарков и выполнение отката пока не реализованы. Не используйте проект как готовый debloater.
 
-## Principles
-- No silent system changes or hidden elevation.
-- Defender, Firewall and Windows Update are not disabled by default.
-- Every future mutation must capture its previous state and have a verified rollback plan.
-- Unavailable metrics are shown as unavailable; benchmark results are never fabricated.
-- No telemetry by default.
-- ISO workflows use official media supplied by the user. No Windows images or proprietary system files are distributed.
+## Принципы проекта
 
-## Current status
-| Area | Status |
+- Никаких скрытых изменений системы и незаметного повышения привилегий.
+- Защитник Windows, брандмауэр и Центр обновления Windows не отключаются по умолчанию.
+- Перед будущим изменением параметра необходимо сохранить исходное значение и проверить возможность отката.
+- Отображаются только реальные данные. Недоступные показатели не подменяются выдуманными результатами.
+- Телеметрия и сбор личных данных по умолчанию отсутствуют.
+- Работа с ISO будет выполняться только с официальными образами, предоставленными пользователем. Проект не распространяет образы Windows и закрытые системные файлы.
+
+## Состояние разработки
+
+| Компонент | Состояние |
 | --- | --- |
-| Cargo workspace and shared core | In Development |
-| Native desktop shell | In Development |
-| CPU, memory, OS and disk inventory | In Development |
-| GPU inventory | Planned |
-| Performance Engine | Planned |
-| ISO Builder | Planned |
-| Benchmark Engine | Planned |
-| Recovery System | Planned |
+| Cargo Workspace и общее ядро | В разработке |
+| Графический интерфейс и обзор системы | В разработке |
+| Сведения о CPU, RAM, Windows и дисках | В разработке |
+| Получение сведений о GPU | Запланировано |
+| Модуль оптимизации | Запланировано |
+| Создание и обслуживание ISO | Запланировано |
+| Измерение производительности | Запланировано |
+| Журнал изменений и восстановление | Запланировано |
 
-## Architecture
-- ourwindows-app: desktop GUI and system overview.
-- ourwindows-core: configuration, logging, errors and module contracts.
-- performance-engine: future read-only analysis and approved optimisation actions.
-- iso-builder: future DISM servicing of official user-provided Windows media.
-- benchmark-engine: future genuine measurements and comparisons.
-- recovery-system: future change journal and rollback.
+## Архитектура
 
-See docs/ARCHITECTURE.md, docs/ROADMAP.md, docs/CONTRIBUTING.md and SECURITY.md.
+- `ourwindows-app` — графическое приложение и обзор системы.
+- `ourwindows-core` — конфигурация, журналирование, ошибки и контракты модулей.
+- `performance-engine` — будущий анализ и контролируемые обратимые оптимизации.
+- `iso-builder` — будущее обслуживание официальных образов Windows средствами DISM.
+- `benchmark-engine` — будущие измерения и сравнение реальных результатов.
+- `recovery-system` — будущий журнал изменений и механизм отката.
 
-## Technology
-The GUI uses egui/eframe, a native Rust UI stack with a compact application model. System inventory uses sysinfo for supported CPU, memory, OS and disk data. Windows-specific functionality will be isolated behind narrow interfaces and documented APIs.
+Подробности: [архитектура](docs/ARCHITECTURE.md), [план разработки](docs/ROADMAP.md), [участие в проекте](docs/CONTRIBUTING.md) и [безопасность](SECURITY.md).
 
-Dependencies are centralised in the workspace manifest. CI resolves the dependency graph and uses the generated lockfile for locked validation. The first validated Windows dependency resolution will be used to commit Cargo.lock.
+## Технологии
 
-## Build
-Requirements: Rust stable (MSRV target 1.95), Cargo and Windows 11 x64.
+Графический интерфейс создаётся на **egui/eframe** — нативном GUI-стеке для Rust. Он позволяет не встраивать отдельный браузерный движок и сохранять основную логику проекта на Rust.
 
-Clone this repository, then run cargo check --workspace, cargo test --workspace and cargo run -p ourwindows-app.
+Для получения системной информации используется **sysinfo** — только в пределах реально поддерживаемых источником показателей. Специфичные для Windows возможности будут изолированы за отдельными интерфейсами и реализованы через документированные системные API.
 
-The release workflow builds a portable Windows x64 executable. End users will not need Rust or Cargo to run a published binary.
+Зависимости централизованы в корневом `Cargo.toml`, точные версии разрешённых библиотек фиксируются в `Cargo.lock`.
 
-## Safety
-This project is experimental. System tuning can affect security, reliability, compatibility and updateability. Future risky operations will require explicit consent, a clear explanation and a verified rollback path. Keep independent backups. OurWindows does not distribute Windows ISOs and does not replace a valid Microsoft licence.
+## Сборка и запуск
 
-## Contributing
-Read docs/CONTRIBUTING.md and CODE_OF_CONDUCT.md. Report vulnerabilities privately as described in SECURITY.md.
+Требования для разработки: стабильная версия Rust, Cargo и Windows 11 x64. Целевая минимальная версия Rust указана в `Cargo.toml`.
 
-## Licence
-MIT License. See LICENSE.
+Клонируйте репозиторий:
+
+```powershell
+git clone https://github.com/MChuvilevM/OurWindows.git
+cd OurWindows
+cargo check --workspace
+cargo test --workspace
+cargo run -p ourwindows-app
+```
+
+GitHub Actions проверяет форматирование, компиляцию, Clippy, тесты и сборку приложения. Отдельный Release workflow предназначен для публикации переносимого архива с Windows x64 EXE. Готовый пользовательский файл не требует установленного Rust или Cargo.
+
+## Безопасность
+
+Проект находится на ранней стадии разработки. Изменение системных параметров может повлиять на безопасность, стабильность, совместимость и получение обновлений. Будущие рискованные операции будут требовать явного подтверждения, понятного объяснения и проверенного сценария отката.
+
+Всегда сохраняйте независимые резервные копии. OurWindows не распространяет ISO Windows и не заменяет лицензию Microsoft.
+
+## Участие в разработке
+
+Будем рады контрибьюторам. Перед отправкой изменений прочитайте [руководство для участников](docs/CONTRIBUTING.md) и [правила сообщества](CODE_OF_CONDUCT.md). О сообщениях об уязвимостях читайте в [политике безопасности](SECURITY.md).
+
+## Лицензия
+
+Проект распространяется по лицензии **MIT**. Полный текст лицензии находится в файле [LICENSE](LICENSE).
