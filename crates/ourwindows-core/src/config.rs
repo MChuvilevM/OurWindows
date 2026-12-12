@@ -7,7 +7,10 @@ use std::{fs, path::Path};
 pub struct AppConfig {
     #[serde(rename = "тема", alias = "theme")]
     pub theme: Theme,
-    #[serde(rename = "интервал_обновления_секунд", alias = "refresh_interval_seconds")]
+    #[serde(
+        rename = "интервал_обновления_секунд",
+        alias = "refresh_interval_seconds"
+    )]
     pub refresh_interval_seconds: u64,
     #[serde(rename = "телеметрия_включена", alias = "telemetry_enabled")]
     pub telemetry_enabled: bool,
