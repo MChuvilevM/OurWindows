@@ -1,0 +1,10 @@
+[package]
+name = "ourwindows-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+[dependencies]
+eframe.workspace = true
+sysinfo.workspace = true
+ourwindows-core = { path = "../ourwindows-core" }

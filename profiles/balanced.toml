@@ -1,0 +1,4 @@
+name = "Balanced"
+description = "Conservative recommendations. Nothing is applied by this profile."
+risk = "low"
+status = "planned"

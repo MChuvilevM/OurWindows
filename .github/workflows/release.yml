@@ -1,0 +1,44 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    name: Build portable Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Resolve dependencies
+        run: cargo generate-lockfile
+      - name: Validate before packaging
+        run: |
+          cargo fmt --all -- --check
+          cargo check --workspace --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+      - name: Build executable
+        run: cargo build -p ourwindows-app --release --locked
+      - name: Package portable archive
+        shell: pwsh
+        run: |
+          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "manual-${{ github.run_number }}" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/ourwindows-app.exe dist/OurWindows.exe
+          Set-Content dist/BUILD.txt ("OurWindows " + $version + " | Commit ${{ github.sha }} | x86_64-pc-windows-msvc")
+          Compress-Archive -Path dist/* -DestinationPath ("OurWindows-" + $version + "-windows-x64.zip")
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OurWindows-windows-x64
+          path: OurWindows-*-windows-x64.zip
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: OurWindows-*-windows-x64.zip
+          generate_release_notes: true

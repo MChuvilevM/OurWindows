@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/ourwindows-app", "crates/ourwindows-core", "crates/performance-engine", "crates/iso-builder", "crates/benchmark-engine", "crates/recovery-system"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/MChuvilevM/OurWindows"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.9"
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+sysinfo = "0.40.5"
+eframe = "0.37.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

@@ -1,0 +1,9 @@
+[package]
+name = "recovery-system"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+[dependencies]
+ourwindows-core = { path = "../ourwindows-core" }
+serde.workspace = true

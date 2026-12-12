@@ -1,0 +1,5 @@
+name = "Extreme"
+description = "Experimental profile; may reduce stability, compatibility, security or updateability."
+risk = "high"
+requires_explicit_confirmation = true
+status = "planned"

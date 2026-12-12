@@ -1,0 +1,4 @@
+name = "Performance"
+description = "Future performance-oriented recommendations requiring per-action review."
+risk = "medium"
+status = "planned"
