@@ -1,5 +1,5 @@
-name = "Extreme"
-description = "Experimental profile; may reduce stability, compatibility, security or updateability."
+name = "Экстремальный"
+description = "Экспериментальный профиль. Может снизить стабильность, совместимость, безопасность или возможность обновления системы."
 risk = "high"
 requires_explicit_confirmation = true
 status = "planned"
