@@ -1,6 +1,5 @@
 name: Предложение по улучшению
 description: Предложить новую возможность или улучшение
-labels: ["enhancement"]
 body:
   - type: textarea
     id: problem
