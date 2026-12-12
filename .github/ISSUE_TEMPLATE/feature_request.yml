@@ -1,20 +1,20 @@
-name: Feature request
-description: Propose a capability or improvement
+name: Предложение по улучшению
+description: Предложить новую возможность или улучшение
 labels: ["enhancement"]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: Problem to solve
+      label: Какую проблему нужно решить?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed solution
+      label: Какое решение вы предлагаете?
     validations:
       required: true
   - type: textarea
     id: safety
     attributes:
-      label: Safety, privacy and rollback considerations
+      label: Безопасность, приватность и возможность отката
