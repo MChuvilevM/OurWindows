@@ -1,16 +1,36 @@
-# Contributing
+# Участие в разработке
 
-Contributions are welcome.
+Спасибо за интерес к OurWindows! Мы приветствуем исправления ошибок, предложения и новые возможности.
 
-## Ground rules
-- Discuss large architectural changes in an issue first.
-- Keep changes scoped and explain user impact.
-- Do not add hidden system modifications, telemetry, bundled Windows files or undocumented elevation.
-- New mutation features require tests for preconditions, captured original state, rollback and failure handling.
-- Never present unavailable metrics as measured values.
+## Основные правила
 
-## Development
-Use the Rust stable toolchain (target MSRV 1.95). Run cargo fmt --all -- --check, cargo check --workspace, cargo clippy --workspace --all-targets -- -D warnings and cargo test --workspace.
+- Крупные архитектурные изменения сначала обсуждайте в Issue.
+- Делайте изменения небольшими и объясняйте их влияние на пользователя.
+- Не добавляйте скрытые системные изменения, телеметрию, встроенные образы Windows или незадокументированное повышение привилегий.
+- Новые операции изменения системы должны сопровождаться тестами предварительных условий, сохранения исходного состояния, отката и обработки ошибок.
+- Не выдавайте недоступные показатели за реальные измерения.
 
-## Pull requests
-Include the problem, implementation summary, test evidence, screenshots for GUI changes, security and rollback analysis for system-facing changes, and documentation updates. Keep pull requests focused.
+## Окружение разработки
+
+Используйте стабильную версию Rust. Целевая минимальная версия указана в корневом `Cargo.toml`.
+
+Перед отправкой изменений выполните:
+
+```powershell
+cargo fmt --all -- --check
+cargo check --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## Pull Request
+
+В описании укажите:
+- какую проблему решает изменение;
+- что именно было сделано;
+- результаты проверок;
+- скриншоты для изменений интерфейса;
+- анализ безопасности и отката для системных операций;
+- обновлённую документацию, если она затрагивается.
+
+Старайтесь делать Pull Request небольшими и тематически целостными.
