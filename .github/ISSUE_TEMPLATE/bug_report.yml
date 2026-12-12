@@ -1,6 +1,5 @@
 name: Сообщение об ошибке
 description: Сообщить о воспроизводимой проблеме
-labels: ["bug"]
 body:
   - type: textarea
     id: summary
