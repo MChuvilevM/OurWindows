@@ -1,7 +1,18 @@
-# Contributor Covenant Code of Conduct
+# Правила сообщества
 
-We are committed to a welcoming, respectful and harassment-free community.
+Мы стремимся создать дружелюбное, уважительное и безопасное пространство для всех участников OurWindows.
 
-Expected behaviour includes respectful communication, constructive feedback, empathy and focus on the community's best interests. Harassment, discrimination, personal attacks, publishing private information and disruptive conduct are unacceptable.
+## Ожидаемое поведение
 
-Report conduct concerns privately through the repository's contact channels. Maintainers are responsible for clarifying and enforcing these standards.
+- Общайтесь уважительно и доброжелательно.
+- Обсуждайте технические решения конструктивно.
+- Спокойно воспринимайте аргументированную критику.
+- Учитывайте интересы сообщества и проявляйте эмпатию к другим участникам.
+
+## Недопустимое поведение
+
+Недопустимы травля, дискриминация, личные оскорбления, публикация чужой личной информации без согласия и намеренное создание помех работе сообщества.
+
+## Сообщение о нарушениях
+
+Сообщайте о проблемах с поведением участников сопровождающим проекта через приватные каналы связи, указанные в профиле GitHub. Сопровождающие отвечают за разбор обращений и применение этих правил.
