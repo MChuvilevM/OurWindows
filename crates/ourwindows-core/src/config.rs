@@ -1,6 +1,7 @@
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AppConfig {
@@ -8,6 +9,7 @@ pub struct AppConfig {
     pub refresh_interval_seconds: u64,
     pub telemetry_enabled: bool,
 }
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -16,6 +18,7 @@ pub enum Theme {
     Light,
     Dark,
 }
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -25,6 +28,7 @@ impl Default for AppConfig {
         }
     }
 }
+
 impl AppConfig {
     pub fn load(path: &Path) -> Result<Self> {
         if !path.exists() {
@@ -32,6 +36,7 @@ impl AppConfig {
         }
         Ok(toml::from_str(&fs::read_to_string(path)?)?)
     }
+
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -40,9 +45,11 @@ impl AppConfig {
         Ok(())
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::{AppConfig, Theme};
+
     #[test]
     fn defaults_are_safe() {
         let config = AppConfig::default();
@@ -50,6 +57,7 @@ mod tests {
         assert_eq!(config.refresh_interval_seconds, 3);
         assert!(!config.telemetry_enabled);
     }
+
     #[test]
     fn config_round_trips() {
         let config = AppConfig::default();
