@@ -18,6 +18,7 @@ pub struct SystemSnapshot {
     pub memory_summary: String,
     pub memory_usage: f32,
     pub memory_usage_text: String,
+    pub disks: Vec<DiskSnapshot>,
 }
 
 pub fn collect_system_snapshot() -> SystemSnapshot {
