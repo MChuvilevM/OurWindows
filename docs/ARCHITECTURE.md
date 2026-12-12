@@ -1,25 +1,41 @@
-# Architecture
+# Архитектура OurWindows
 
-## Workspace boundaries
-| Crate | Responsibility | Status |
+## Границы компонентов
+
+| Crate | Ответственность | Состояние |
 | --- | --- | --- |
-| ourwindows-app | GUI and system overview | In Development |
-| ourwindows-core | Configuration, errors, logging and contracts | In Development |
-| performance-engine | Analysis and reviewed optimisation | Planned |
-| iso-builder | Official media validation and DISM | Planned |
-| benchmark-engine | Genuine measurements | Planned |
-| recovery-system | Change journal and rollback | Planned |
+| `ourwindows-app` | Графический интерфейс и обзор системы | В разработке |
+| `ourwindows-core` | Конфигурация, ошибки, журналирование и контракты | В разработке |
+| `performance-engine` | Анализ и контролируемая оптимизация | Запланировано |
+| `iso-builder` | Проверка официальных образов и обслуживание через DISM | Запланировано |
+| `benchmark-engine` | Сбор реальных показателей производительности | Запланировано |
+| `recovery-system` | Журнал изменений и откат | Запланировано |
 
-## GUI
-The application uses egui/eframe. Immediate-mode rendering keeps UI state explicit and avoids a separate web runtime. Domain crates do not depend on UI code.
+## Графический интерфейс
 
-## System inventory
-sysinfo is used for supported CPU, memory, OS and disk information. GPU discovery is not implemented in this milestone and is labelled unavailable rather than guessed. Future Windows-specific providers must handle OS versions explicitly.
+Приложение использует egui/eframe. Непосредственное построение интерфейса упрощает управление состоянием и не требует отдельного браузерного движка. Доменные crates не зависят от GUI.
 
-## Safety boundary
-Before a mutation can execute, its API must include an operation identifier, explanation, risk and privilege metadata, precondition checks, captured original values, a rollback plan validated before applying, explicit user approval, structured audit logging and postcondition verification.
+## Сбор сведений о системе
 
-Security controls remain enabled by default. No module may silently elevate or execute arbitrary shell input.
+Для поддерживаемых показателей CPU, оперативной памяти, ОС и накопителей используется sysinfo. Получение сведений о видеокарте в первом этапе не реализовано. Интерфейс должен явно показывать отсутствие данных, а не подставлять предположения.
 
-## Errors and logging
-Shared errors live in ourwindows-core. Tracing provides diagnostics; logs must not contain secrets or unnecessary personal data. Configuration defaults disable telemetry.
+Будущие Windows-специфичные источники данных должны учитывать версии ОС и быть изолированы за отдельными интерфейсами.
+
+## Граница безопасности
+
+Прежде чем операция сможет менять систему, её описание и API должны включать:
+
+1. Уникальный идентификатор операции и понятное пользователю объяснение.
+2. Оценку риска и требуемый уровень привилегий.
+3. Проверку предварительных условий.
+4. Сохранение исходных значений.
+5. Проверенный план отката, доступный до применения изменения.
+6. Явное подтверждение пользователя.
+7. Структурированную запись в журнале.
+8. Проверку результата после выполнения.
+
+Защитные механизмы Windows остаются включёнными по умолчанию. Ни один модуль не должен скрытно повышать привилегии или выполнять произвольные команды оболочки.
+
+## Ошибки и журналирование
+
+Общие типы ошибок находятся в `ourwindows-core`. Для диагностики используется tracing. Журналы не должны содержать секреты или избыточные персональные данные. Телеметрия отключена в конфигурации по умолчанию.
