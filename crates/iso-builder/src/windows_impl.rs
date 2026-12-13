@@ -448,11 +448,55 @@ fn remove_provisioned_appx_packages(
 
     if package_names.is_empty() {
         mounted.dismount()?;
-    } else {
-        mounted.commit()?;
+        return Ok(package_names);
+    }
+
+    mounted.commit()?;
+
+    // Проверяем результат уже после фиксации изменений в WIM.
+    let verification_directory =
+        workspace.join(format!("appx-verification-mount-{}", exported_image.index));
+    let mut verification_mount = MountedWim::mount(
+        dism,
+        wim_file,
+        exported_image.index,
+        verification_directory,
+    )?;
+    let packages_after_servicing =
+        dism.get_provisioned_appx_packages(verification_mount.path())?;
+    let remaining = selected_appx_packages_remaining(
+        &packages_after_servicing,
+        selected_families,
+    );
+    verification_mount.dismount()?;
+
+    if !remaining.is_empty() {
+        return Err(IsoBuilderError::VerificationFailed(format!(
+            "после фиксации WIM остались отмеченные Appx-пакеты: {}",
+            remaining.join(", ")
+        )));
     }
 
     Ok(package_names)
+}
+
+fn selected_appx_packages_remaining(
+    packages: &[crate::ProvisionedAppxInventory],
+    selected_families: &[String],
+) -> Vec<String> {
+    let mut remaining = packages
+        .iter()
+        .filter_map(|package| package.package_name.as_ref())
+        .filter(|package_name| {
+            selected_families
+                .iter()
+                .any(|family| package_matches_family(package_name, family))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    remaining.sort_unstable();
+    remaining.dedup();
+    remaining
 }
 
 fn package_matches_family(package_name: &str, family: &str) -> bool {
@@ -1728,8 +1772,12 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod appx_removal_tests {
-    use super::{package_matches_family, validate_appx_removal_selection};
-    use crate::{APPX_REMOVAL_OPTIONS, IsoBuilderError};
+    use super::{
+        package_matches_family, selected_appx_packages_remaining, validate_appx_removal_selection,
+    };
+    use crate::{
+        APPX_REMOVAL_OPTIONS, IsoBuilderError, ProvisionedAppxInventory,
+    };
 
     #[test]
     fn family_matching_uses_an_exact_package_name_boundary() {
@@ -1749,6 +1797,63 @@ mod appx_removal_tests {
             "Microsoft.BingNews",
             "Microsoft.BingNews"
         ));
+    }
+
+    #[test]
+    fn verification_reports_only_selected_families_that_remain() {
+        let packages = vec![
+            ProvisionedAppxInventory {
+                display_name: "Bing News".to_owned(),
+                package_name: Some(
+                    "Microsoft.BingNews_4.2.0.0_neutral__8wekyb3d8bbwe".to_owned(),
+                ),
+                version: None,
+                architecture: None,
+                publisher_id: None,
+                resource_id: None,
+            },
+            ProvisionedAppxInventory {
+                display_name: "Calculator".to_owned(),
+                package_name: Some(
+                    "Microsoft.WindowsCalculator_11.0.0.0_neutral__8wekyb3d8bbwe".to_owned(),
+                ),
+                version: None,
+                architecture: None,
+                publisher_id: None,
+                resource_id: None,
+            },
+        ];
+        let selected = vec![
+            "Microsoft.BingNews".to_owned(),
+            "Microsoft.WindowsCalculator".to_owned(),
+        ];
+
+        assert_eq!(
+            selected_appx_packages_remaining(&packages, &selected),
+            ["Microsoft.BingNews_4.2.0.0_neutral__8wekyb3d8bbwe"]
+        );
+    }
+
+    #[test]
+    fn verification_passes_when_selected_families_are_absent() {
+        let packages = vec![ProvisionedAppxInventory {
+            display_name: "Calculator".to_owned(),
+            package_name: Some(
+                "Microsoft.WindowsCalculator_11.0.0.0_neutral__8wekyb3d8bbwe".to_owned(),
+            ),
+            version: None,
+            architecture: None,
+            publisher_id: None,
+            resource_id: None,
+        }];
+
+        assert!(
+            selected_appx_packages_remaining(
+                &packages,
+                &["Microsoft.BingNews".to_owned()]
+            )
+            .is_empty()
+        );
     }
 
     #[test]
