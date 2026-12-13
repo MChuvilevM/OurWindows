@@ -189,16 +189,33 @@ impl DismClient {
         source_index: u32,
         destination_file: &Path,
     ) -> Result<(), IsoBuilderError> {
-        self.run(vec![
-            OsString::from("/Export-Image"),
-            path_argument("/SourceImageFile:", source_file),
-            OsString::from(format!("/SourceIndex:{source_index}")),
-            path_argument("/DestinationImageFile:", destination_file),
-            OsString::from("/Compress:max"),
-            OsString::from("/CheckIntegrity"),
-        ])?;
+        let args = export_image_arguments(source_file, source_index, destination_file);
+        self.run(args)?;
         Ok(())
     }
+}
+
+fn export_image_arguments(
+    source_file: &Path,
+    source_index: u32,
+    destination_file: &Path,
+) -> Vec<OsString> {
+    let destination_is_new = !destination_file.exists();
+    let mut args = vec![
+        OsString::from("/Export-Image"),
+        path_argument("/SourceImageFile:", source_file),
+        OsString::from(format!("/SourceIndex:{source_index}")),
+        path_argument("/DestinationImageFile:", destination_file),
+    ];
+
+    // DISM accepts /Compress only while creating the destination WIM.
+    // Subsequent image exports append to that WIM and inherit its compression.
+    if destination_is_new {
+        args.push(OsString::from("/Compress:max"));
+    }
+
+    args.push(OsString::from("/CheckIntegrity"));
+    args
 }
 
 fn path_argument(prefix: &str, path: &Path) -> OsString {
@@ -1003,6 +1020,49 @@ fn short_path_for_oscdimg(path: &Path) -> Result<OsString, IsoBuilderError> {
     }
 
     Ok(short_path)
+}
+
+#[cfg(test)]
+mod dism_export_tests {
+    use super::export_image_arguments;
+    use std::{ffi::OsStr, fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+
+    fn temp_dir() -> PathBuf {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("ourwindows-dism-{timestamp}"));
+        fs::create_dir(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn first_export_uses_maximum_compression() {
+        let directory = temp_dir();
+        let source = directory.join("install.esd");
+        let destination = directory.join("install.wim");
+
+        let args = export_image_arguments(&source, 4, &destination);
+        assert!(args.iter().any(|arg| arg == OsStr::new("/Compress:max")));
+        assert!(args.iter().any(|arg| arg == OsStr::new("/CheckIntegrity")));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn subsequent_exports_do_not_pass_compression_option() {
+        let directory = temp_dir();
+        let source = directory.join("install.esd");
+        let destination = directory.join("install.wim");
+        fs::write(&destination, b"existing WIM").unwrap();
+
+        let args = export_image_arguments(&source, 7, &destination);
+        assert!(!args.iter().any(|arg| arg.to_string_lossy().starts_with("/Compress")));
+        assert!(args.iter().any(|arg| arg == OsStr::new("/CheckIntegrity")));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
 }
 
 #[cfg(test)]
