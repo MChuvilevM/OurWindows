@@ -596,7 +596,10 @@ impl OurWindowsApp {
                     .desired_width(f32::INFINITY),
             );
             if ui
-                .add_enabled(!self.iso_worker_running, egui::Button::new("Сохранить как..."))
+                .add_enabled(
+                    !self.iso_worker_running,
+                    egui::Button::new("Сохранить как..."),
+                )
                 .clicked()
             {
                 self.start_iso_picker(IsoPickerKind::OutputIso);
@@ -895,7 +898,8 @@ impl OurWindowsApp {
                     self.iso_worker_running = false;
                 }
                 IsoWorkerMessage::Picked(_, Err(error)) => {
-                    self.iso_status_message = Some(format!("Не удалось открыть диалог выбора: {error}"));
+                    self.iso_status_message =
+                        Some(format!("Не удалось открыть диалог выбора: {error}"));
                     self.iso_worker_running = false;
                 }
                 IsoWorkerMessage::Inspected(Ok(inspection)) => {
@@ -1072,7 +1076,9 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
                 "{}{}",
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
-            ).trim().to_owned());
+            )
+            .trim()
+            .to_owned());
         }
 
         let selected = String::from_utf8_lossy(&output.stdout)
