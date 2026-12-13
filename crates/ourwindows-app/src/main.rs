@@ -5,7 +5,7 @@ mod system_info;
 use eframe::egui;
 use ourwindows_core::config::AppConfig;
 use std::path::PathBuf;
-use system_info::{SystemMonitor, SystemSnapshot};
+use system_info::{SystemMonitor, SystemSnapshot, format_bytes};
 
 struct OurWindowsApp {
     snapshot: SystemSnapshot,
@@ -157,17 +157,49 @@ impl OurWindowsApp {
                     ui.strong("Видеокарта");
                     ui.vertical(|ui| {
                         for adapter in &self.snapshot.gpu_adapters {
-                            ui.label(&adapter.name);
-                            let mut details = Vec::new();
-                            if adapter.is_primary {
-                                details.push("основной адаптер");
-                            }
-                            if adapter.is_attached_to_desktop {
-                                details.push("подключён к рабочему столу");
-                            }
-                            if !details.is_empty() {
-                                ui.small(details.join(" | "));
-                            }
+                            ui.group(|ui| {
+                                ui.strong(&adapter.name);
+
+                                let mut details = Vec::new();
+                                if adapter.is_primary {
+                                    details.push("основной адаптер");
+                                }
+                                if adapter.is_attached_to_desktop {
+                                    details.push("подключён к рабочему столу");
+                                }
+                                if adapter.is_software == Some(true) {
+                                    details.push("программный адаптер");
+                                }
+                                if !details.is_empty() {
+                                    ui.small(details.join(" | "));
+                                }
+
+                                if let (Some(vendor_id), Some(device_id)) =
+                                    (adapter.vendor_id, adapter.device_id)
+                                {
+                                    ui.small(format!("PCI: {vendor_id:04X}:{device_id:04X}"));
+                                }
+                                if let Some(memory) = adapter.dedicated_video_memory {
+                                    ui.label(format!(
+                                        "Выделенная видеопамять: {}",
+                                        gpu_info::format_memory(memory)
+                                    ));
+                                }
+                                if let Some(memory) = adapter.dedicated_system_memory
+                                    && memory > 0
+                                {
+                                    ui.label(format!(
+                                        "Выделенная системная память: {}",
+                                        gpu_info::format_memory(memory)
+                                    ));
+                                }
+                                if let Some(memory) = adapter.shared_system_memory {
+                                    ui.label(format!(
+                                        "Максимум общей системной памяти: {}",
+                                        gpu_info::format_memory(memory)
+                                    ));
+                                }
+                            });
                         }
                     });
                     ui.end_row();
