@@ -132,6 +132,14 @@ pub fn rollback_power_scheme(journal_path: &Path) -> Result<(), PerformanceError
     Ok(())
 }
 
+/// Удаляет только запись отката. Активная схема Windows не меняется.
+pub fn discard_power_plan_change(journal_path: &Path) -> Result<(), PerformanceError> {
+    if journal_path.exists() {
+        std::fs::remove_file(journal_path)?;
+    }
+    Ok(())
+}
+
 pub fn pending_power_plan_change(
     journal_path: &Path,
 ) -> Result<Option<PowerPlanChange>, PerformanceError> {
