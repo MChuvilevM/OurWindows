@@ -1084,8 +1084,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         let selected = String::from_utf8_lossy(&output.stdout)
             .lines()
             .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .next_back()
+            .rfind(|line| !line.is_empty())
             .map(PathBuf::from);
 
         Ok(selected)
