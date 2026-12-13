@@ -2374,6 +2374,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "ourwindows-core",
+ "performance-engine",
  "sysinfo",
  "windows",
 ]
@@ -2457,6 +2458,10 @@ name = "performance-engine"
 version = "0.1.0"
 dependencies = [
  "ourwindows-core",
+ "serde",
+ "thiserror",
+ "toml",
+ "windows",
 ]
 
 [[package]]
