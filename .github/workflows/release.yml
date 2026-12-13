@@ -5,6 +5,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -29,22 +33,60 @@ jobs:
       - name: Собрать исполняемый файл
         run: cargo build -p ourwindows-app --release --locked
 
-      - name: Подготовить переносимый архив
+      - name: Подготовить переносимую сборку
         shell: pwsh
         run: |
           $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "manual-${{ github.run_number }}" }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+
           Copy-Item target/release/ourwindows-app.exe dist/OurWindows.exe
           Copy-Item LICENSE dist/LICENSE.txt
           Copy-Item README.md dist/README.md
-          Set-Content dist/СБОРКА.txt ("OurWindows " + $version + "`nCommit: ${{ github.sha }}`nЦелевая платформа: Windows x64")
-          Compress-Archive -Path dist/* -DestinationPath ("OurWindows-" + $version + "-windows-x64.zip")
+          Set-Content -Encoding utf8 dist/СБОРКА.txt ("OurWindows " + $version + "`nCommit: ${{ github.sha }}`nЦелевая платформа: Windows x64")
 
-      - name: Сохранить архив как артефакт сборки
+          $requiredFiles = @("OurWindows.exe", "LICENSE.txt", "README.md", "СБОРКА.txt")
+          foreach ($file in $requiredFiles) {
+            $path = Join-Path "dist" $file
+            if (-not (Test-Path $path -PathType Leaf)) {
+              throw "Не найден обязательный файл сборки: $file"
+            }
+            if ((Get-Item $path).Length -eq 0) {
+              throw "Файл сборки пуст: $file"
+            }
+          }
+
+          $exeBytes = [System.IO.File]::ReadAllBytes("dist/OurWindows.exe")
+          if ($exeBytes.Length -lt 4096 -or $exeBytes[0] -ne 0x4D -or $exeBytes[1] -ne 0x5A) {
+            throw "OurWindows.exe не похож на корректный исполняемый файл Windows."
+          }
+
+          $peOffset = [BitConverter]::ToInt32($exeBytes, 0x3C)
+          if ($peOffset -lt 0 -or ($peOffset + 6) -gt $exeBytes.Length) {
+            throw "Не удалось проверить заголовок PE в OurWindows.exe."
+          }
+
+          $peSignature = [System.Text.Encoding]::ASCII.GetString($exeBytes, $peOffset, 4)
+          $machine = [BitConverter]::ToUInt16($exeBytes, $peOffset + 4)
+          if ($peSignature -ne "PE`0`0" -or $machine -ne 0x8664) {
+            throw "Ожидался исполняемый файл Windows x64 (PE machine 0x8664)."
+          }
+
+          $archiveName = "OurWindows-" + $version + "-windows-x64.zip"
+          if (Test-Path $archiveName) {
+            Remove-Item $archiveName -Force
+          }
+          Compress-Archive -Path dist/* -DestinationPath $archiveName -CompressionLevel Optimal
+
+          if (-not (Test-Path $archiveName -PathType Leaf) -or (Get-Item $archiveName).Length -eq 0) {
+            throw "Не удалось создать архив переносимой сборки."
+          }
+
+      - name: Сохранить файлы сборки как артефакт
         uses: actions/upload-artifact@v4
         with:
-          name: OurWindows-Windows-x64
-          path: OurWindows-*-windows-x64.zip
+          name: OurWindows-Сборка-Windows-x64
+          path: dist/
+          if-no-files-found: error
 
       - name: Опубликовать GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
