@@ -204,7 +204,7 @@ mod platform {
 
             adapters.push(DxgiAdapter {
                 name,
-                is_software: description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 != 0,
+                is_software: description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
                 vendor_id: description.VendorId,
                 device_id: description.DeviceId,
                 dedicated_video_memory: description.DedicatedVideoMemory as u64,
