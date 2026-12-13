@@ -548,9 +548,8 @@ fn find_install_image(sources_directory: &Path) -> Result<InstallImageSource, Is
     }
 
     let swm_files = split_install_image_files(sources_directory)?;
-    let source_count = (wim.is_some() as usize)
-        + (esd.is_some() as usize)
-        + (!swm_files.is_empty() as usize);
+    let source_count =
+        (wim.is_some() as usize) + (esd.is_some() as usize) + (!swm_files.is_empty() as usize);
     if source_count > 1 {
         return Err(IsoBuilderError::AmbiguousInstallImages);
     }
@@ -2072,7 +2071,10 @@ mod split_install_image_tests {
         fs::write(directory.join("install2.swm"), b"part 2").unwrap();
 
         let error = split_install_image_files(&directory).unwrap_err();
-        assert!(matches!(error, IsoBuilderError::InvalidSplitInstallImageSet(_)));
+        assert!(matches!(
+            error,
+            IsoBuilderError::InvalidSplitInstallImageSet(_)
+        ));
         fs::remove_dir_all(directory).unwrap();
     }
 
