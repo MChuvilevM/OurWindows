@@ -4,6 +4,10 @@ mod system_info;
 
 use eframe::egui;
 use ourwindows_core::config::AppConfig;
+use performance_engine::{
+    PowerPlanChange, PowerScheme, apply_power_scheme, discard_power_plan_change,
+    list_power_schemes, pending_power_plan_change, rollback_power_scheme,
+};
 use std::path::PathBuf;
 use system_info::{SystemMonitor, SystemSnapshot};
 
@@ -15,6 +19,13 @@ struct OurWindowsApp {
     config: AppConfig,
     config_path: PathBuf,
     settings_message: Option<String>,
+    power_schemes: Vec<PowerScheme>,
+    selected_power_scheme: Option<String>,
+    power_engine_error: Option<String>,
+    power_status_message: Option<String>,
+    pending_power_action: Option<PendingPowerAction>,
+    power_plan_journal_path: PathBuf,
+    rollback_change: Option<PowerPlanChange>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -25,6 +36,13 @@ enum Page {
     IsoBuilder,
     Benchmarks,
     Recovery,
+}
+
+#[derive(Clone)]
+enum PendingPowerAction {
+    Apply(String),
+    Rollback,
+    DiscardRollback,
 }
 
 impl Default for OurWindowsApp {
@@ -44,6 +62,24 @@ impl Default for OurWindowsApp {
         let mut system_monitor = SystemMonitor::with_gpu_adapters(gpu_adapters);
         let snapshot = system_monitor.collect_snapshot();
 
+        let power_plan_journal_path = config_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("power-plan-rollback.toml");
+        let (power_schemes, power_engine_error) = match list_power_schemes() {
+            Ok(schemes) => (schemes, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        let selected_power_scheme = power_schemes
+            .iter()
+            .find(|scheme| scheme.is_active)
+            .map(|scheme| scheme.id.clone());
+        let (rollback_change, journal_error) =
+            match pending_power_plan_change(&power_plan_journal_path) {
+                Ok(change) => (change, None),
+                Err(error) => (None, Some(error.to_string())),
+            };
+
         Self {
             snapshot,
             system_monitor,
@@ -52,6 +88,13 @@ impl Default for OurWindowsApp {
             config,
             config_path,
             settings_message,
+            power_schemes,
+            selected_power_scheme,
+            power_engine_error: power_engine_error.or(journal_error),
+            power_status_message: None,
+            pending_power_action: None,
+            power_plan_journal_path,
+            rollback_change,
         }
     }
 }
@@ -103,11 +146,7 @@ impl eframe::App for OurWindowsApp {
         egui::CentralPanel::default().show(ui, |ui| match self.page {
             Page::Overview => self.show_overview(ui),
             Page::Settings => self.show_settings(ui),
-            Page::Optimisation => planned(
-                ui,
-                "Модуль оптимизации",
-                "Анализ служб, автозагрузки, схем электропитания и обратимые профили пока не реализованы. Изменение настроек недоступно.",
-            ),
+            Page::Optimisation => self.show_optimisation(ui),
             Page::IsoBuilder => planned(
                 ui,
                 "Создание образа Windows",
@@ -234,6 +273,239 @@ impl OurWindowsApp {
             egui::ProgressBar::new(self.snapshot.memory_usage)
                 .text(format!("Память: {}", self.snapshot.memory_usage_text)),
         );
+    }
+
+    fn show_optimisation(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Оптимизация системы");
+        ui.label("Первый доступный инструмент: выбор встроенной схемы электропитания Windows.");
+        ui.label("OurWindows не меняет параметры схем, службы, реестр или настройки защиты.");
+        ui.add_space(12.0);
+
+        if let Some(error) = &self.power_engine_error {
+            ui.colored_label(
+                egui::Color32::LIGHT_RED,
+                format!("Не удалось получить данные: {error}"),
+            );
+        }
+
+        let active_scheme = self.power_schemes.iter().find(|scheme| scheme.is_active);
+        if let Some(active) = active_scheme {
+            ui.group(|ui| {
+                ui.strong("Активная схема");
+                ui.label(&active.name);
+                ui.small(&active.id);
+            });
+        } else if self.power_engine_error.is_none() {
+            ui.label("Windows не вернула активную схему электропитания.");
+        }
+
+        ui.add_space(12.0);
+        ui.heading("Доступные схемы");
+        if self.power_schemes.is_empty() {
+            ui.label("Список схем электропитания недоступен.");
+        } else {
+            let selected_name = self
+                .selected_power_scheme
+                .as_deref()
+                .and_then(|id| self.power_schemes.iter().find(|scheme| scheme.id == id))
+                .map(|scheme| scheme.name.clone())
+                .unwrap_or_else(|| "Выберите схему".to_owned());
+
+            egui::ComboBox::from_label("Схема электропитания")
+                .selected_text(selected_name)
+                .show_ui(ui, |ui| {
+                    for scheme in &self.power_schemes {
+                        let label = if scheme.is_active {
+                            format!("{} (активна)", scheme.name)
+                        } else {
+                            scheme.name.clone()
+                        };
+                        ui.selectable_value(
+                            &mut self.selected_power_scheme,
+                            Some(scheme.id.clone()),
+                            label,
+                        );
+                    }
+                });
+
+            let can_apply = self
+                .selected_power_scheme
+                .as_deref()
+                .is_some_and(|selected| {
+                    self.power_schemes
+                        .iter()
+                        .any(|scheme| scheme.id.eq_ignore_ascii_case(selected) && !scheme.is_active)
+                })
+                && self.rollback_change.is_none()
+                && self.power_engine_error.is_none();
+
+            if ui
+                .add_enabled(can_apply, egui::Button::new("Применить схему"))
+                .clicked()
+                && let Some(selected) = self.selected_power_scheme.clone()
+            {
+                self.pending_power_action = Some(PendingPowerAction::Apply(selected));
+            }
+        }
+
+        if let Some(change) = &self.rollback_change {
+            let active_id = self
+                .power_schemes
+                .iter()
+                .find(|scheme| scheme.is_active)
+                .map(|scheme| scheme.id.as_str());
+            let rollback_conflict = active_id.is_some_and(|active| {
+                !active.eq_ignore_ascii_case(&change.applied_scheme)
+                    && !active.eq_ignore_ascii_case(&change.previous_scheme)
+            });
+
+            ui.add_space(10.0);
+            ui.group(|ui| {
+                if rollback_conflict {
+                    ui.strong("Запись отката устарела");
+                    ui.label("Текущую схему выбрал пользователь или другая программа. OurWindows не будет менять её автоматически.");
+                    if ui.button("Удалить только запись отката").clicked() {
+                        self.pending_power_action = Some(PendingPowerAction::DiscardRollback);
+                    }
+                } else {
+                    ui.strong("Доступен возврат к предыдущей схеме");
+                    ui.label("Исходная схема сохранена в журнале OurWindows.");
+                    ui.label("Откат будет выполнен только если активной остаётся схема, установленная приложением.");
+                    if ui.button("Вернуть предыдущую схему").clicked() {
+                        self.pending_power_action = Some(PendingPowerAction::Rollback);
+                    }
+                }
+            });
+        }
+
+        if let Some(message) = &self.power_status_message {
+            ui.add_space(10.0);
+            ui.label(message);
+        }
+
+        ui.add_space(16.0);
+        ui.separator();
+        ui.small("На этом этапе доступны только существующие схемы Windows. Настройка служб и автозагрузки будет добавляться отдельными обратимыми операциями.");
+
+        if let Some(action) = self.pending_power_action.clone() {
+            let mut confirm = false;
+            let mut cancel = false;
+            egui::Window::new("Подтверждение изменения")
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    match &action {
+                        PendingPowerAction::Apply(id) => {
+                            let target = self.power_schemes.iter().find(|scheme| scheme.id == *id);
+                            let current = self.power_schemes.iter().find(|scheme| scheme.is_active);
+                            ui.label("Будет изменена только активная схема электропитания Windows.");
+                            if let Some(current) = current {
+                                ui.label(format!("Сейчас: {}", current.name));
+                            }
+                            if let Some(target) = target {
+                                ui.label(format!("Новая схема: {}", target.name));
+                            }
+                            ui.label("Исходная схема будет сохранена для последующего возврата.");
+                        }
+                        PendingPowerAction::Rollback => {
+                            ui.label("OurWindows вернёт схему, которая была активна до последнего переключения.");
+                            ui.label("Если схему уже изменили вручную или другой программой, откат будет остановлен.");
+                        }
+                        PendingPowerAction::DiscardRollback => {
+                            ui.label("Будет удалена только запись, необходимая для автоматического отката.");
+                            ui.label("Текущая схема электропитания Windows не изменится.");
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Отмена").clicked() {
+                            cancel = true;
+                        }
+                        if ui.button("Подтвердить").clicked() {
+                            confirm = true;
+                        }
+                    });
+                });
+
+            if cancel {
+                self.pending_power_action = None;
+            } else if confirm {
+                self.pending_power_action = None;
+                self.confirm_power_action(action);
+            }
+        }
+    }
+
+    fn confirm_power_action(&mut self, action: PendingPowerAction) {
+        self.power_status_message = None;
+        match action {
+            PendingPowerAction::Apply(scheme_id) => {
+                match apply_power_scheme(&scheme_id, &self.power_plan_journal_path) {
+                    Ok(change) => {
+                        self.power_status_message = Some(
+                            "Схема электропитания изменена. Исходная схема сохранена для отката."
+                                .to_owned(),
+                        );
+                        self.rollback_change = Some(change);
+                    }
+                    Err(error) => {
+                        self.power_status_message =
+                            Some(format!("Не удалось изменить схему: {error}"));
+                    }
+                }
+            }
+            PendingPowerAction::Rollback => {
+                match rollback_power_scheme(&self.power_plan_journal_path) {
+                    Ok(()) => {
+                        self.power_status_message =
+                            Some("Предыдущая схема электропитания восстановлена.".to_owned());
+                        self.rollback_change = None;
+                    }
+                    Err(error) => {
+                        self.power_status_message =
+                            Some(format!("Не удалось выполнить откат: {error}"));
+                    }
+                }
+            }
+            PendingPowerAction::DiscardRollback => {
+                match discard_power_plan_change(&self.power_plan_journal_path) {
+                    Ok(()) => {
+                        self.power_status_message = Some(
+                            "Устаревшая запись отката удалена. Схема Windows не менялась."
+                                .to_owned(),
+                        );
+                        self.rollback_change = None;
+                    }
+                    Err(error) => {
+                        self.power_status_message =
+                            Some(format!("Не удалось удалить запись отката: {error}"));
+                    }
+                }
+            }
+        }
+
+        self.refresh_power_schemes();
+    }
+
+    fn refresh_power_schemes(&mut self) {
+        match list_power_schemes() {
+            Ok(schemes) => {
+                self.selected_power_scheme = schemes
+                    .iter()
+                    .find(|scheme| scheme.is_active)
+                    .map(|scheme| scheme.id.clone());
+                self.power_schemes = schemes;
+                self.power_engine_error = None;
+            }
+            Err(error) => {
+                self.power_engine_error = Some(error.to_string());
+            }
+        }
+
+        match pending_power_plan_change(&self.power_plan_journal_path) {
+            Ok(change) => self.rollback_change = change,
+            Err(error) => self.power_engine_error = Some(error.to_string()),
+        }
     }
 
     fn show_settings(&mut self, ui: &mut egui::Ui) {
