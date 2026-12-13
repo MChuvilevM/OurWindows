@@ -36,6 +36,10 @@ pub enum PerformanceError {
     },
     #[error("схема электропитания {0} не найдена среди установленных")]
     UnknownPowerScheme(String),
+    #[error("выбранная схема уже активна")]
+    PowerSchemeAlreadyActive,
+    #[error("Windows не сообщила активную схему электропитания")]
+    NoActivePowerScheme,
     #[error("сначала верните предыдущую схему электропитания")]
     RollbackPending,
     #[error(
@@ -44,8 +48,8 @@ pub enum PerformanceError {
     RollbackConflict { expected: String, actual: String },
     #[error("после переключения Windows вернула другую активную схему: {0}")]
     VerificationFailed(String),
-    #[error("не удалось прочитать журнал отката: {0}")]
-    JournalRead(#[from] std::io::Error),
+    #[error("операция с журналом отката не удалась: {0}")]
+    JournalIo(#[from] std::io::Error),
     #[error("не удалось разобрать журнал отката: {0}")]
     JournalParse(#[from] toml::de::Error),
     #[error("не удалось записать журнал отката: {0}")]
@@ -80,10 +84,7 @@ pub fn apply_power_scheme(
         })?;
 
     if previous.id.eq_ignore_ascii_case(&target.id) {
-        return Ok(PowerPlanChange {
-            previous_scheme: previous.id.clone(),
-            applied_scheme: target.id.clone(),
-        });
+        return Err(PerformanceError::PowerSchemeAlreadyActive);
     }
 
     let change = PowerPlanChange {
