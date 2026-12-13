@@ -562,7 +562,7 @@ fn ensure_image_catalog_matches(
         .map(image_identity)
         .collect::<std::collections::HashSet<_>>();
 
-    if expected_catalog != actual_catalog {
+    if expected.len() != actual.len() || expected_catalog != actual_catalog {
         return Err(IsoBuilderError::VerificationFailed(format!(
             "состав редакций в {context} отличается от выбранного: ожидалось {}, найдено {}",
             expected_catalog.len(),
@@ -780,6 +780,12 @@ where
     F: FnMut(BuildProgress),
 {
     let total = directory_size(source, source, excluded_relative)?;
+    report_progress(BuildProgress {
+        stage: BuildStage::CopyingMedia,
+        message: "Копирование установочных файлов".to_owned(),
+        completed: Some(0),
+        total: Some(total),
+    });
     let mut copied = 0u64;
     copy_directory_entries(
         source,
