@@ -65,7 +65,16 @@ enum PendingPowerAction {
     DiscardRollback,
 }
 
+#[derive(Clone, Copy)]
+enum IsoPickerKind {
+    SourceIso,
+    Workspace,
+    OutputIso,
+    Oscdimg,
+}
+
 enum IsoWorkerMessage {
+    Picked(IsoPickerKind, Result<Option<PathBuf>, String>),
     Inspected(Result<IsoInspection, String>),
     Progress(BuildProgress),
     Built(Result<IsoBuildReport, String>),
@@ -550,32 +559,64 @@ impl OurWindowsApp {
         ui.add_space(12.0);
 
         ui.label("Исходный ISO Windows");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.iso_source_path)
-                .hint_text(r"C:\ISO\Windows.iso")
-                .desired_width(f32::INFINITY),
-        );
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.iso_source_path)
+                    .hint_text(r"C:\ISO\Windows.iso")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui
+                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
+                .clicked()
+            {
+                self.start_iso_picker(IsoPickerKind::SourceIso);
+            }
+        });
 
         ui.label("Рабочая папка (должна быть пустой)");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.iso_workspace_path)
-                .hint_text(r"D:\OurWindowsWork")
-                .desired_width(f32::INFINITY),
-        );
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.iso_workspace_path)
+                    .hint_text(r"D:\OurWindowsWork")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui
+                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
+                .clicked()
+            {
+                self.start_iso_picker(IsoPickerKind::Workspace);
+            }
+        });
 
         ui.label("Путь итогового ISO");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.iso_output_path)
-                .hint_text(r"D:\OurWindows-Custom.iso")
-                .desired_width(f32::INFINITY),
-        );
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.iso_output_path)
+                    .hint_text(r"D:\OurWindows-Custom.iso")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui
+                .add_enabled(!self.iso_worker_running, egui::Button::new("Сохранить как..."))
+                .clicked()
+            {
+                self.start_iso_picker(IsoPickerKind::OutputIso);
+            }
+        });
 
         ui.label("oscdimg.exe (Windows ADK, можно оставить пустым для автопоиска)");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.iso_oscdimg_path)
-                .hint_text("Автоматический поиск в Windows ADK")
-                .desired_width(f32::INFINITY),
-        );
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.iso_oscdimg_path)
+                    .hint_text("Автоматический поиск в Windows ADK")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui
+                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
+                .clicked()
+            {
+                self.start_iso_picker(IsoPickerKind::Oscdimg);
+            }
+        });
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -717,6 +758,22 @@ impl OurWindowsApp {
         ui.small("На этом этапе создаётся чистый ISO с выбранными редакциями. Удаление приложений и компонентов будет отдельным шагом с явным списком действий.");
     }
 
+    fn start_iso_picker(&mut self, kind: IsoPickerKind) {
+        if self.iso_worker_running {
+            return;
+        }
+
+        let (sender, receiver) = mpsc::channel();
+        self.iso_worker_rx = Some(receiver);
+        self.iso_worker_running = true;
+        self.iso_status_message = Some("Открыто системное окно выбора файла...".to_owned());
+
+        thread::spawn(move || {
+            let result = run_iso_picker(kind);
+            let _ = sender.send(IsoWorkerMessage::Picked(kind, result));
+        });
+    }
+
     fn start_iso_inspection(&mut self) {
         if self.iso_worker_running {
             return;
@@ -818,6 +875,29 @@ impl OurWindowsApp {
 
         for message in messages {
             match message {
+                IsoWorkerMessage::Picked(kind, Ok(Some(path))) => {
+                    let selected_path = path.to_string_lossy().into_owned();
+                    match kind {
+                        IsoPickerKind::SourceIso => {
+                            self.iso_source_path = selected_path;
+                            self.iso_inspection = None;
+                            self.iso_selected_image_indices.clear();
+                        }
+                        IsoPickerKind::Workspace => self.iso_workspace_path = selected_path,
+                        IsoPickerKind::OutputIso => self.iso_output_path = selected_path,
+                        IsoPickerKind::Oscdimg => self.iso_oscdimg_path = selected_path,
+                    }
+                    self.iso_status_message = Some("Путь выбран.".to_owned());
+                    self.iso_worker_running = false;
+                }
+                IsoWorkerMessage::Picked(_, Ok(None)) => {
+                    self.iso_status_message = Some("Выбор отменён.".to_owned());
+                    self.iso_worker_running = false;
+                }
+                IsoWorkerMessage::Picked(_, Err(error)) => {
+                    self.iso_status_message = Some(format!("Не удалось открыть диалог выбора: {error}"));
+                    self.iso_worker_running = false;
+                }
                 IsoWorkerMessage::Inspected(Ok(inspection)) => {
                     self.iso_selected_image_indices = inspection
                         .images
@@ -913,6 +993,103 @@ fn config_path() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir);
 
     home.join(".config").join("ourwindows").join("config.toml")
+}
+
+fn run_iso_picker(kind: IsoPickerKind) -> Result<Option<PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        let script = match kind {
+            IsoPickerKind::SourceIso => {
+                r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Title = 'Выберите исходный ISO Windows'
+$dialog.Filter = 'Образы Windows (*.iso)|*.iso|Все файлы (*.*)|*.*'
+$dialog.Multiselect = $false
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::Out.WriteLine($dialog.FileName)
+}
+"#
+            }
+            IsoPickerKind::Workspace => {
+                r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = 'Выберите пустую рабочую папку для сборки ISO'
+$dialog.ShowNewFolderButton = $true
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::Out.WriteLine($dialog.SelectedPath)
+}
+"#
+            }
+            IsoPickerKind::OutputIso => {
+                r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.SaveFileDialog
+$dialog.Title = 'Сохранить установочный ISO'
+$dialog.Filter = 'Образы ISO (*.iso)|*.iso'
+$dialog.DefaultExt = 'iso'
+$dialog.AddExtension = $true
+$dialog.FileName = 'OurWindows-Custom.iso'
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::Out.WriteLine($dialog.FileName)
+}
+"#
+            }
+            IsoPickerKind::Oscdimg => {
+                r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Title = 'Выберите oscdimg.exe из Windows ADK'
+$dialog.Filter = 'oscdimg.exe|oscdimg.exe|Исполняемые файлы (*.exe)|*.exe'
+$dialog.FileName = 'oscdimg.exe'
+$dialog.Multiselect = $false
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::Out.WriteLine($dialog.FileName)
+}
+"#
+            }
+        };
+
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-STA",
+                "-Command",
+                script,
+            ])
+            .output()
+            .map_err(|error| error.to_string())?;
+
+        if !output.status.success() {
+            return Err(format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ).trim().to_owned());
+        }
+
+        let selected = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .last()
+            .map(PathBuf::from);
+
+        Ok(selected)
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = kind;
+        Err("системные диалоги выбора ISO доступны только в Windows".to_owned())
+    }
 }
 
 fn yes_no(value: bool) -> &'static str {
