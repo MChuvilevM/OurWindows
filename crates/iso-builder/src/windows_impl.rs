@@ -1117,9 +1117,15 @@ mod publication_tests {
         let home = image(1, "Windows 11 Home");
         let pro = image(2, "Windows 11 Pro");
         let expected = [&home, &pro];
-        let actual = [image(1, "Windows 11 Home"), image(2, "Windows 11 Enterprise")];
+        let actual = [
+            image(1, "Windows 11 Home"),
+            image(2, "Windows 11 Enterprise"),
+        ];
 
         assert!(ensure_image_catalog_matches(&expected, &actual, "тестовом WIM").is_err());
-        assert!(ensure_image_catalog_matches(&expected, &[image(1, "Windows 11 Home")], "тестовом WIM").is_err());
+        assert!(
+            ensure_image_catalog_matches(&expected, &[image(1, "Windows 11 Home")], "тестовом WIM")
+                .is_err()
+        );
     }
 }
