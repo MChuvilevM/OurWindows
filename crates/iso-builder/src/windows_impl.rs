@@ -1,6 +1,7 @@
 use std::{
     ffi::{OsStr, OsString},
     fs,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -697,45 +698,50 @@ fn create_bootable_iso(
         OsString::from("-udfver102"),
     ];
 
-    let boot_data = match (has_bios_boot, has_uefi_boot) {
+    match (has_bios_boot, has_uefi_boot) {
         (true, true) => {
-            let bios = media_directory.join("boot").join("etfsboot.com");
-            let uefi = media_directory
-                .join("efi")
-                .join("microsoft")
-                .join("boot")
-                .join("efisys.bin");
-            format!(
-                "-bootdata:2#p0,e,b{}#pEF,e,b{}",
-                bios.display(),
-                uefi.display()
-            )
+            let bios = short_path_for_oscdimg(&media_directory.join("boot/etfsboot.com"))?;
+            let uefi = short_path_for_oscdimg(
+                &media_directory.join("efi/microsoft/boot/efisys.bin"),
+            )?;
+
+            let mut boot_data = OsString::from("-bootdata:2#p0,e,b");
+            boot_data.push(&bios);
+            boot_data.push("#pEF,e,b");
+            boot_data.push(&uefi);
+            args.push(boot_data);
         }
         (true, false) => {
-            let bios = media_directory.join("boot").join("etfsboot.com");
-            format!("-b{} -p0", bios.display())
+            let bios = short_path_for_oscdimg(&media_directory.join("boot/etfsboot.com"))?;
+            let mut boot_file = OsString::from("-b");
+            boot_file.push(bios);
+            args.push(boot_file);
+            args.push(OsString::from("-p0"));
         }
         (false, true) => {
-            let uefi = media_directory
-                .join("efi")
-                .join("microsoft")
-                .join("boot")
-                .join("efisys.bin");
-            format!("-b{} -pEF", uefi.display())
+            let uefi = short_path_for_oscdimg(
+                &media_directory.join("efi/microsoft/boot/efisys.bin"),
+            )?;
+            let mut boot_file = OsString::from("-b");
+            boot_file.push(uefi);
+            args.push(boot_file);
+            args.push(OsString::from("-pEF"));
         }
         (false, false) => {
             return Err(IsoBuilderError::VerificationFailed(
                 "не найден BIOS- или UEFI-загрузчик".to_owned(),
             ));
         }
-    };
+    }
 
-    args.push(OsString::from(boot_data));
     args.push(media_directory.as_os_str().to_owned());
     args.push(output_iso.as_os_str().to_owned());
 
     let output = Command::new(oscdimg).args(args).output()?;
     if !output.status.success() {
+        if output_iso.exists() {
+            let _ = fs::remove_file(output_iso);
+        }
         return Err(IsoBuilderError::ToolFailed {
             tool: "oscdimg",
             code: output.status.code().unwrap_or(-1),
@@ -754,4 +760,35 @@ fn create_bootable_iso(
         ));
     }
     Ok(())
+}
+
+fn short_path_for_oscdimg(path: &Path) -> Result<OsString, IsoBuilderError> {
+    use windows::{
+        Win32::Storage::FileSystem::GetShortPathNameW,
+        core::PCWSTR,
+    };
+
+    let mut input: Vec<u16> = path.as_os_str().encode_wide().collect();
+    input.push(0);
+    let mut buffer = vec![0u16; 32_768];
+
+    // SAFETY: input is a null-terminated UTF-16 path and buffer is writable
+    // storage with a known capacity in UTF-16 code units.
+    let length = unsafe {
+        GetShortPathNameW(
+            PCWSTR(input.as_ptr()),
+            Some(buffer.as_mut_slice()),
+        )
+    };
+
+    if length == 0 || length as usize >= buffer.len() {
+        return Err(IsoBuilderError::BootPathContainsSpaces(path.to_path_buf()));
+    }
+
+    let short_path = OsString::from_wide(&buffer[..length as usize]);
+    if short_path.to_string_lossy().contains(' ') {
+        return Err(IsoBuilderError::BootPathContainsSpaces(path.to_path_buf()));
+    }
+
+    Ok(short_path)
 }
