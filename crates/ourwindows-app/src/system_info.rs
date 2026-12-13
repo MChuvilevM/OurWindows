@@ -31,13 +31,19 @@ pub struct SystemSnapshot {
 pub struct SystemMonitor {
     system: Option<System>,
     has_collected_snapshot: bool,
+    gpu_adapters: Vec<GpuAdapterSnapshot>,
 }
 
 impl SystemMonitor {
     pub fn new() -> Self {
+        Self::with_gpu_adapters(Vec::new())
+    }
+
+    pub fn with_gpu_adapters(gpu_adapters: Vec<GpuAdapterSnapshot>) -> Self {
         Self {
             system: System::new_all().ok(),
             has_collected_snapshot: false,
+            gpu_adapters,
         }
     }
 
@@ -77,7 +83,7 @@ impl SystemMonitor {
             memory_usage: 0.0,
             memory_usage_text: "Нет данных".to_owned(),
             disks,
-            gpu_adapters: gpu_info::enumerate_adapters(),
+            gpu_adapters: self.gpu_adapters.clone(),
         };
 
         if let Some(system) = self.system.as_ref() {
