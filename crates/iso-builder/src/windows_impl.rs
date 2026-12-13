@@ -339,11 +339,17 @@ where
         .filter(|path| path.is_file())
         .ok_or(IsoBuilderError::OscdimgNotFound)?;
 
-    if plan.workspace_directory == plan.output_iso
-        || plan.output_iso.starts_with(&plan.workspace_directory)
-    {
-        return Err(IsoBuilderError::OutputInsideWorkspace);
-    }
+    let output_parent = plan
+        .output_iso
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let output_name = plan
+        .output_iso
+        .file_name()
+        .ok_or_else(|| IsoBuilderError::InvalidOutputExtension(plan.output_iso.clone()))?;
+    let output_parent = output_parent.canonicalize()?;
+    let canonical_output = output_parent.join(output_name);
 
     let mounted = MountedIso::mount(&plan.source_iso)?;
     let dism = DismClient::discover()?;
@@ -351,8 +357,12 @@ where
     validate_selected_images(&inspection.images, &plan.selected_image_indices)?;
 
     let workspace = prepare_workspace(&plan.workspace_directory)?;
-    if workspace.starts_with(&mounted.root) {
+    let mounted_root = mounted.root.canonicalize()?;
+    if workspace.starts_with(&mounted_root) {
         return Err(IsoBuilderError::WorkspaceOnSourceImage);
+    }
+    if canonical_output.starts_with(&workspace) {
+        return Err(IsoBuilderError::OutputInsideWorkspace);
     }
 
     let media_directory = workspace.join("media");
