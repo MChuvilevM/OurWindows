@@ -40,7 +40,8 @@ impl Default for OurWindowsApp {
             ),
         };
 
-        let mut system_monitor = SystemMonitor::new();
+        let gpu_adapters = gpu_info::enumerate_adapters();
+        let mut system_monitor = SystemMonitor::with_gpu_adapters(gpu_adapters);
         let snapshot = system_monitor.collect_snapshot();
 
         Self {
