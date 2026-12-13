@@ -850,7 +850,10 @@ struct VolumeSpace {
 }
 
 fn query_volume_space(path: &Path) -> Result<VolumeSpace, IsoBuilderError> {
-    use windows::{Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumePathNameW}, core::PCWSTR};
+    use windows::{
+        Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumePathNameW},
+        core::PCWSTR,
+    };
 
     let path_wide = path
         .as_os_str()
@@ -861,9 +864,8 @@ fn query_volume_space(path: &Path) -> Result<VolumeSpace, IsoBuilderError> {
 
     // SAFETY: path_wide is null-terminated UTF-16 and volume_buffer provides
     // writable storage for the volume root returned by Windows.
-    let volume_result = unsafe {
-        GetVolumePathNameW(PCWSTR(path_wide.as_ptr()), &mut volume_buffer)
-    };
+    let volume_result =
+        unsafe { GetVolumePathNameW(PCWSTR(path_wide.as_ptr()), &mut volume_buffer) };
     if let Err(error) = volume_result {
         return Err(IsoBuilderError::DiskSpaceQueryFailed {
             path: path.to_path_buf(),
