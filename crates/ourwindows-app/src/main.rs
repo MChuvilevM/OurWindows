@@ -2,7 +2,7 @@
 mod system_info;
 
 use eframe::egui;
-use system_info::{collect_system_snapshot, SystemSnapshot};
+use system_info::{SystemSnapshot, collect_system_snapshot};
 
 struct OurWindowsApp {
     snapshot: SystemSnapshot,

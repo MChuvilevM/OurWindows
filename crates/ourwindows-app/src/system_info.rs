@@ -39,8 +39,7 @@ pub fn collect_system_snapshot() -> SystemSnapshot {
     let mut snapshot = SystemSnapshot {
         os_name: System::long_os_version()
             .unwrap_or_else(|_| "Версия Windows недоступна".to_owned()),
-        host_name: System::host_name()
-            .unwrap_or_else(|_| "Имя компьютера недоступно".to_owned()),
+        host_name: System::host_name().unwrap_or_else(|_| "Имя компьютера недоступно".to_owned()),
         cpu_name: "Нет данных от системного источника".to_owned(),
         logical_processors: 0,
         cpu_usage: 0.0,
