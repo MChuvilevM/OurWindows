@@ -7,8 +7,8 @@ use std::{
 };
 
 use crate::{
-    BuildProgress, BuildStage, InstallImageKind, IsoBuildPlan, IsoBuildReport,
-    IsoBuilderError, IsoInspection, WindowsImageInfo, dism::parse_dism_image_info,
+    BuildProgress, BuildStage, InstallImageKind, IsoBuildPlan, IsoBuildReport, IsoBuilderError,
+    IsoInspection, WindowsImageInfo, dism::parse_dism_image_info,
 };
 
 const MOUNT_SCRIPT: &str = r#"
@@ -728,9 +728,8 @@ fn create_bootable_iso(
             args.push(OsString::from("-p0"));
         }
         (false, true) => {
-            let uefi = short_path_for_oscdimg(
-                &media_directory.join("efi/microsoft/boot/efisys.bin"),
-            )?;
+            let uefi =
+                short_path_for_oscdimg(&media_directory.join("efi/microsoft/boot/efisys.bin"))?;
             let mut boot_file = OsString::from("-b");
             boot_file.push(uefi);
             args.push(boot_file);
