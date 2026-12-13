@@ -95,6 +95,7 @@ pub enum BuildStage {
     ExportingImages,
     CreatingIso,
     Verifying,
+    Hashing,
     Completed,
 }
 
@@ -112,6 +113,9 @@ pub struct IsoBuildReport {
     pub workspace_directory: PathBuf,
     pub exported_images: Vec<WindowsImageInfo>,
     pub output_size_bytes: u64,
+    pub manifest_path: PathBuf,
+    pub source_sha256: String,
+    pub output_sha256: String,
 }
 
 #[derive(Debug, Error)]
@@ -180,6 +184,10 @@ pub enum IsoBuilderError {
     },
     #[error("не удалось разобрать сведения DISM: {0}")]
     ImageInfoParse(String),
+    #[error("не удалось сформировать манифест сборки: {0}")]
+    ManifestSerialization(String),
+    #[error("не удалось вычислить SHA-256 для файла: {0}")]
+    HashCalculationFailed(PathBuf),
     #[error("итоговый ISO не прошёл проверку: {0}")]
     VerificationFailed(String),
     #[error("ошибка файловой системы: {0}")]
@@ -246,6 +254,7 @@ mod tests {
             BuildStage::ExportingImages,
             BuildStage::CreatingIso,
             BuildStage::Verifying,
+            BuildStage::Hashing,
             BuildStage::Completed,
         ];
         for pair in stages.windows(2) {
