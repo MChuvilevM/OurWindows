@@ -313,15 +313,14 @@ impl<'a> MountedWim<'a> {
 
 impl Drop for MountedWim<'_> {
     fn drop(&mut self) {
-        if self.mounted {
-            if self
+        if self.mounted
+            && self
                 .dism
                 .dismount_image_discard(&self.mount_directory)
                 .is_ok()
-            {
-                self.mounted = false;
-                let _ = fs::remove_dir(&self.mount_directory);
-            }
+        {
+            self.mounted = false;
+            let _ = fs::remove_dir(&self.mount_directory);
         }
     }
 }
@@ -398,6 +397,7 @@ fn path_argument(prefix: &str, path: &Path) -> OsString {
     argument
 }
 
+#[derive(Debug)]
 struct InstallImageSource {
     primary_file: PathBuf,
     kind: InstallImageKind,
@@ -1232,6 +1232,7 @@ mod manifest_tests {
             oscdimg_version: Some("10.0.26100.1".to_owned()),
             dism_file: "Dism.exe".to_owned(),
             dism_version: Some("10.0.26100.1".to_owned()),
+            inventory_file: "image-inventory.toml".to_owned(),
             selected_images: vec![ManifestImage {
                 source_index: 4,
                 exported_index: 1,
@@ -1820,7 +1821,7 @@ fn short_path_for_oscdimg(path: &Path) -> Result<OsString, IsoBuilderError> {
 mod dism_export_tests {
     use super::export_image_arguments;
     use std::{
-        ffi::OsStr,
+        ffi::{OsStr, OsString},
         fs,
         path::PathBuf,
         time::{SystemTime, UNIX_EPOCH},
