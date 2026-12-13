@@ -9,7 +9,6 @@ use thiserror::Error;
 
 use ourwindows_core::modules::{ModuleStatus, OurWindowsModule};
 
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PowerScheme {
     pub id: String,
@@ -29,10 +28,7 @@ pub enum PerformanceError {
     #[error("управление схемами электропитания поддерживается только в Windows")]
     UnsupportedPlatform,
     #[error("Windows API {operation} завершился с кодом {code}")]
-    WindowsApi {
-        operation: &'static str,
-        code: u32,
-    },
+    WindowsApi { operation: &'static str, code: u32 },
     #[error("схема электропитания {0} не найдена среди установленных")]
     UnknownPowerScheme(String),
     #[error("выбранная схема уже активна")]
@@ -153,10 +149,7 @@ fn read_journal(path: &Path) -> Result<PowerPlanChange, PerformanceError> {
     Ok(toml::from_str(&contents)?)
 }
 
-fn write_journal(
-    path: &Path,
-    change: &PowerPlanChange,
-) -> Result<(), PerformanceError> {
+fn write_journal(path: &Path, change: &PowerPlanChange) -> Result<(), PerformanceError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -189,8 +182,8 @@ mod platform {
     use windows::{
         Win32::Foundation::{ERROR_NO_MORE_ITEMS, HLOCAL, LocalFree},
         Win32::System::Power::{
-            ACCESS_SCHEME, PowerEnumerate, PowerGetActiveScheme,
-            PowerReadFriendlyName, PowerSetActiveScheme,
+            ACCESS_SCHEME, PowerEnumerate, PowerGetActiveScheme, PowerReadFriendlyName,
+            PowerSetActiveScheme,
         },
         core::GUID,
     };
@@ -228,7 +221,10 @@ mod platform {
                 return Err(windows_error("PowerEnumerate", status.0));
             }
             if size as usize != size_of::<GUID>() {
-                return Err(windows_error("PowerEnumerate returned an invalid GUID size", size));
+                return Err(windows_error(
+                    "PowerEnumerate returned an invalid GUID size",
+                    size,
+                ));
             }
 
             let id = format!("{guid:?}");
@@ -272,8 +268,8 @@ mod platform {
             .iter()
             .find(|scheme| scheme.id.eq_ignore_ascii_case(id))
             .ok_or_else(|| PerformanceError::UnknownPowerScheme(id.to_owned()))?;
-        let guid = GUID::try_from(scheme.id.as_str())
-            .map_err(|_| windows_error("GUID::try_from", 87))?;
+        let guid =
+            GUID::try_from(scheme.id.as_str()).map_err(|_| windows_error("GUID::try_from", 87))?;
 
         // SAFETY: guid is a valid GUID obtained from PowerEnumerate.
         let status = unsafe { PowerSetActiveScheme(None, Some(&guid as *const GUID)) };
@@ -309,7 +305,10 @@ mod platform {
             .unwrap_or(units);
         let name = String::from_utf16_lossy(&buffer[..end]).trim().to_owned();
         if name.is_empty() {
-            return Err(windows_error("PowerReadFriendlyName returned an empty name", 0));
+            return Err(windows_error(
+                "PowerReadFriendlyName returned an empty name",
+                0,
+            ));
         }
         Ok(name)
     }
@@ -375,7 +374,10 @@ mod tests {
 
         super::write_journal(&path, &change).unwrap();
         assert_eq!(super::read_journal(&path).unwrap(), change);
-        assert_eq!(super::pending_power_plan_change(&path).unwrap(), Some(change));
+        assert_eq!(
+            super::pending_power_plan_change(&path).unwrap(),
+            Some(change)
+        );
 
         std::fs::remove_dir_all(directory).unwrap();
     }
