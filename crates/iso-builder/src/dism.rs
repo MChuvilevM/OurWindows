@@ -1,6 +1,8 @@
 use crate::{IsoBuilderError, WindowsImageInfo};
 
-pub(crate) fn parse_dism_image_info(output: &str) -> Result<Vec<WindowsImageInfo>, IsoBuilderError> {
+pub(crate) fn parse_dism_image_info(
+    output: &str,
+) -> Result<Vec<WindowsImageInfo>, IsoBuilderError> {
     let mut images = Vec::new();
     let mut current: Option<WindowsImageInfo> = None;
 
@@ -16,9 +18,9 @@ pub(crate) fn parse_dism_image_info(output: &str) -> Result<Vec<WindowsImageInfo
                 images.push(image);
             }
 
-            let index = value
-                .parse::<u32>()
-                .map_err(|_| IsoBuilderError::ImageInfoParse(format!("неверный индекс: {value}")))?;
+            let index = value.parse::<u32>().map_err(|_| {
+                IsoBuilderError::ImageInfoParse(format!("неверный индекс: {value}"))
+            })?;
 
             current = Some(WindowsImageInfo {
                 index,
