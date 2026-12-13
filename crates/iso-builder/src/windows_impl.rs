@@ -1,6 +1,7 @@
 use std::{
     ffi::{OsStr, OsString},
-    fs,
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, copy},
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -85,11 +86,25 @@ impl MountedIso {
     }
 }
 
+impl MountedIso {
+    fn dismount(&mut self) -> Result<(), IsoBuilderError> {
+        if !self.mounted_by_this_process {
+            return Ok(());
+        }
+
+        let output = run_powershell(DISMOUNT_SCRIPT, &self.source_iso)?;
+        if !output.status.success() {
+            return Err(power_shell_error(output));
+        }
+
+        self.mounted_by_this_process = false;
+        Ok(())
+    }
+}
+
 impl Drop for MountedIso {
     fn drop(&mut self) {
-        if self.mounted_by_this_process {
-            let _ = run_powershell(DISMOUNT_SCRIPT, &self.source_iso);
-        }
+        let _ = self.dismount();
     }
 }
 
@@ -286,9 +301,12 @@ fn find_install_image(
 pub fn inspect_iso(source_iso: &Path) -> Result<IsoInspection, IsoBuilderError> {
     validate_source_iso(source_iso)?;
     let source_iso = source_iso.canonicalize()?;
-    let mounted = MountedIso::mount(&source_iso)?;
+    let mut mounted = MountedIso::mount(&source_iso)?;
     let dism = DismClient::discover()?;
-    let (inspection, _) = inspect_mounted_iso(&mounted, &dism)?;
+    let inspection_result = inspect_mounted_iso(&mounted, &dism);
+    let dismount_result = mounted.dismount();
+    let (inspection, _) = inspection_result?;
+    dismount_result?;
     Ok(inspection)
 }
 
@@ -363,7 +381,7 @@ where
     let output_parent = output_parent.canonicalize()?;
     let canonical_output = output_parent.join(output_name);
 
-    let mounted = MountedIso::mount(&source_iso)?;
+    let mut mounted = MountedIso::mount(&source_iso)?;
     let dism = DismClient::discover()?;
     let (inspection, source_install_image) = inspect_mounted_iso(&mounted, &dism)?;
     validate_selected_images(&inspection.images, &plan.selected_image_indices)?;
@@ -426,13 +444,15 @@ where
     }
 
     let exported_metadata = dism.get_images(&destination_wim)?;
-    if exported_metadata.len() != selected_images.len() {
-        return Err(IsoBuilderError::VerificationFailed(format!(
-            "в созданном install.wim ожидалось {} редакций, найдено {}",
-            selected_images.len(),
-            exported_metadata.len()
-        )));
-    }
+    ensure_image_catalog_matches(
+        &selected_images,
+        &exported_metadata,
+        "созданном install.wim",
+    )?;
+
+    // С исходным ISO больше не работаем. Освобождаем его до монтирования
+    // временного результата, сохраняя пользовательские ранее смонтированные образы.
+    mounted.dismount()?;
 
     report_progress(BuildProgress {
         stage: BuildStage::CreatingIso,
@@ -442,16 +462,17 @@ where
     });
 
     let boot_order_file = create_boot_order_file(&media_directory, &workspace)?;
+    let temporary_output = TemporaryIsoOutput::new(&canonical_output)?;
     create_bootable_iso(
         &oscdimg,
         &media_directory,
-        &plan.output_iso,
+        temporary_output.path(),
         &boot_order_file,
         inspection.has_bios_boot,
         inspection.has_uefi_boot,
     )?;
 
-    let output_size_bytes = fs::metadata(&plan.output_iso)?.len();
+    let output_size_bytes = fs::metadata(temporary_output.path())?.len();
     if output_size_bytes == 0 {
         return Err(IsoBuilderError::VerificationFailed(
             "oscdimg создал пустой файл".to_owned(),
@@ -465,15 +486,13 @@ where
         total: None,
     });
 
-    let output_mount = MountedIso::mount(&plan.output_iso)?;
+    let mut output_mount = MountedIso::mount(temporary_output.path())?;
     let (output_inspection, output_wim) = inspect_mounted_iso(&output_mount, &dism)?;
-    if output_inspection.images.len() != selected_images.len() {
-        return Err(IsoBuilderError::VerificationFailed(format!(
-            "в итоговом ISO ожидалось {} редакций, найдено {}",
-            selected_images.len(),
-            output_inspection.images.len()
-        )));
-    }
+    ensure_image_catalog_matches(
+        &selected_images,
+        &output_inspection.images,
+        "итоговом ISO",
+    )?;
     if !output_wim.is_file() {
         return Err(IsoBuilderError::VerificationFailed(
             "в итоговом ISO отсутствует sources/install.wim".to_owned(),
@@ -489,6 +508,11 @@ where
             "в итоговом ISO отсутствует UEFI-загрузчик".to_owned(),
         ));
     }
+
+    // Сначала проверяем, что образ больше не смонтирован, затем публикуем
+    // файл атомарно и только если целевой путь по-прежнему свободен.
+    output_mount.dismount()?;
+    temporary_output.commit()?;
 
     report_progress(BuildProgress {
         stage: BuildStage::Completed,
@@ -506,6 +530,140 @@ where
         exported_images,
         output_size_bytes,
     })
+}
+
+fn image_identity(
+    image: &WindowsImageInfo,
+) -> (String, Option<String>, Option<String>) {
+    (
+        image.name.trim().to_ascii_lowercase(),
+        image
+            .architecture
+            .as_ref()
+            .map(|value| value.trim().to_ascii_lowercase()),
+        image
+            .version
+            .as_ref()
+            .map(|value| value.trim().to_ascii_lowercase()),
+    )
+}
+
+fn ensure_image_catalog_matches(
+    expected: &[&WindowsImageInfo],
+    actual: &[WindowsImageInfo],
+    context: &str,
+) -> Result<(), IsoBuilderError> {
+    let expected_catalog = expected
+        .iter()
+        .map(|image| image_identity(image))
+        .collect::<std::collections::HashSet<_>>();
+    let actual_catalog = actual
+        .iter()
+        .map(image_identity)
+        .collect::<std::collections::HashSet<_>>();
+
+    if expected_catalog != actual_catalog {
+        return Err(IsoBuilderError::VerificationFailed(format!(
+            "состав редакций в {context} отличается от выбранного: ожидалось {}, найдено {}",
+            expected_catalog.len(),
+            actual_catalog.len()
+        )));
+    }
+
+    Ok(())
+}
+
+struct TemporaryIsoOutput {
+    path: PathBuf,
+    final_path: PathBuf,
+    committed: bool,
+}
+
+impl TemporaryIsoOutput {
+    fn new(final_path: &Path) -> Result<Self, IsoBuilderError> {
+        let parent = final_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let name = final_path
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .unwrap_or("ourwindows");
+
+        for attempt in 0..100u32 {
+            let candidate = parent.join(format!(
+                ".{name}.ourwindows-{}-{attempt}.tmp.iso",
+                std::process::id()
+            ));
+            if !candidate.exists() {
+                return Ok(Self {
+                    path: candidate,
+                    final_path: final_path.to_path_buf(),
+                    committed: false,
+                });
+            }
+        }
+
+        Err(IsoBuilderError::Io(std::io::Error::new(
+            ErrorKind::AlreadyExists,
+            "не удалось подобрать свободное имя временного ISO",
+        )))
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn commit(mut self) -> Result<(), IsoBuilderError> {
+        if self.final_path.exists() {
+            return Err(IsoBuilderError::OutputAlreadyExists(
+                self.final_path.clone(),
+            ));
+        }
+
+        match fs::hard_link(&self.path, &self.final_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                return Err(IsoBuilderError::OutputAlreadyExists(
+                    self.final_path.clone(),
+                ));
+            }
+            Err(_) => {
+                let mut source = File::open(&self.path)?;
+                let mut destination = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&self.final_path)
+                    .map_err(|error| {
+                        if error.kind() == ErrorKind::AlreadyExists {
+                            IsoBuilderError::OutputAlreadyExists(self.final_path.clone())
+                        } else {
+                            IsoBuilderError::Io(error)
+                        }
+                    })?;
+
+                if let Err(error) = copy(&mut source, &mut destination)
+                    .and_then(|_| destination.sync_all())
+                {
+                    drop(destination);
+                    let _ = fs::remove_file(&self.final_path);
+                    return Err(IsoBuilderError::Io(error));
+                }
+            }
+        }
+
+        self.committed = true;
+        let _ = fs::remove_file(&self.path);
+        Ok(())
+    }
+}
+
+impl Drop for TemporaryIsoOutput {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
 }
 
 fn validate_source_iso(source_iso: &Path) -> Result<(), IsoBuilderError> {
