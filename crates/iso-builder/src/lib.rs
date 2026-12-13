@@ -83,6 +83,8 @@ pub struct IsoBuildPlan {
     pub source_iso: PathBuf,
     /// Индексы редакций из массива IsoInspection::images. Можно выбрать несколько.
     pub selected_image_indices: Vec<u32>,
+    /// Семейства Appx из allowlist, provisioning которых нужно удалить.
+    pub remove_provisioned_appx_families: Vec<String>,
     /// Отдельная рабочая папка. Она должна отсутствовать или быть пустой.
     pub workspace_directory: PathBuf,
     /// Путь итогового ISO. Существующие файлы не перезаписываются.
@@ -97,6 +99,7 @@ pub enum BuildStage {
     CheckingSpace,
     CopyingMedia,
     ExportingImages,
+    Servicing,
     Inventory,
     CreatingIso,
     Verifying,
@@ -155,6 +158,8 @@ pub struct ImageInventory {
     pub exported_index: u32,
     pub image_name: String,
     pub provisioned_appx_packages: Vec<ProvisionedAppxInventory>,
+    /// Полные PackageName, provisioning которых удалён при текущей сборке.
+    pub removed_provisioned_appx_packages: Vec<String>,
     pub optional_features: Vec<OptionalFeatureInventory>,
     pub driver_packages: Vec<WindowsDriverInventory>,
     pub servicing_packages: Vec<ServicingPackageInventory>,
@@ -172,6 +177,84 @@ pub struct IsoBuildReport {
     pub source_sha256: String,
     pub output_sha256: String,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppxRemovalOption {
+    /// Префикс семейства пакетов. Сопоставление выполняется только до "_" версии.
+    pub package_family: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+}
+
+/// Ограниченный список необязательных приложений. Системные оболочки,
+/// Microsoft Store, App Installer и инфраструктурные зависимости сюда не входят.
+pub const APPX_REMOVAL_OPTIONS: &[AppxRemovalOption] = &[
+    AppxRemovalOption {
+        package_family: "Microsoft.BingNews",
+        label: "Новости",
+        description: "Предустановленное приложение Microsoft News.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.BingWeather",
+        label: "Погода",
+        description: "Предустановленное приложение Microsoft Weather.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.GetHelp",
+        label: "Получить помощь",
+        description: "Приложение справки и поддержки.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.Getstarted",
+        label: "Советы Windows",
+        description: "Приветствие и подсказки по Windows.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.MicrosoftOfficeHub",
+        label: "Microsoft 365 (Office Hub)",
+        description: "Центр запуска приложений Microsoft 365.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.MicrosoftSolitaireCollection",
+        label: "Microsoft Solitaire Collection",
+        description: "Коллекция пасьянсов.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.People",
+        label: "Люди",
+        description: "Устаревшее приложение контактов.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.SkypeApp",
+        label: "Skype",
+        description: "Предустановленное приложение Skype, если оно присутствует.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.Todos",
+        label: "Microsoft To Do",
+        description: "Планировщик задач Microsoft To Do.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.WindowsFeedbackHub",
+        label: "Центр отзывов",
+        description: "Приложение отправки отзывов Microsoft.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.XboxApp",
+        label: "Xbox",
+        description: "Приложение Xbox.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.XboxGamingOverlay",
+        label: "Xbox Game Bar",
+        description: "Игровая панель Xbox.",
+    },
+    AppxRemovalOption {
+        package_family: "Microsoft.YourPhone",
+        label: "Связь с телефоном",
+        description: "Предустановленное приложение Phone Link.",
+    },
+];
 
 #[derive(Debug, Error)]
 pub enum IsoBuilderError {
@@ -193,6 +276,10 @@ pub enum IsoBuilderError {
     NoWindowsImages,
     #[error("не выбрана ни одна редакция Windows")]
     NoImagesSelected,
+    #[error("неизвестное семейство Appx для удаления: {0}")]
+    UnknownAppxRemovalFamily(String),
+    #[error("семейство Appx выбрано несколько раз: {0}")]
+    DuplicateAppxRemovalFamily(String),
     #[error("индекс редакции указан несколько раз: {0}")]
     DuplicateImageIndex(u32),
     #[error("редакция с индексом {0} отсутствует в исходном образе")]
@@ -310,6 +397,7 @@ mod tests {
             BuildStage::CheckingSpace,
             BuildStage::CopyingMedia,
             BuildStage::ExportingImages,
+            BuildStage::Servicing,
             BuildStage::Inventory,
             BuildStage::CreatingIso,
             BuildStage::Verifying,

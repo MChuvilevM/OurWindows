@@ -4,8 +4,8 @@ mod system_info;
 
 use eframe::egui;
 use iso_builder::{
-    BuildProgress, BuildStage, IsoBuildPlan, IsoBuildReport, IsoInspection, build_iso,
-    find_oscdimg, inspect_iso,
+    APPX_REMOVAL_OPTIONS, BuildProgress, BuildStage, IsoBuildPlan, IsoBuildReport,
+    IsoInspection, build_iso, find_oscdimg, inspect_iso,
 };
 use ourwindows_core::config::AppConfig;
 use performance_engine::{
@@ -41,6 +41,7 @@ struct OurWindowsApp {
     iso_oscdimg_path: String,
     iso_inspection: Option<IsoInspection>,
     iso_selected_image_indices: Vec<u32>,
+    iso_appx_removal_families: Vec<String>,
     iso_status_message: Option<String>,
     iso_progress: Option<BuildProgress>,
     iso_build_report: Option<IsoBuildReport>,
@@ -138,6 +139,7 @@ impl Default for OurWindowsApp {
                 .unwrap_or_default(),
             iso_inspection: None,
             iso_selected_image_indices: Vec::new(),
+            iso_appx_removal_families: Vec::new(),
             iso_status_message: None,
             iso_progress: None,
             iso_build_report: None,
@@ -691,6 +693,33 @@ impl OurWindowsApp {
                 }
             }
 
+            ui.add_space(12.0);
+            ui.separator();
+            ui.heading("Необязательные приложения");
+            ui.label("По умолчанию все приложения сохраняются. Отметьте только то, что хотите убрать из создаваемого образа.");
+            for option in APPX_REMOVAL_OPTIONS {
+                let mut selected = self
+                    .iso_appx_removal_families
+                    .iter()
+                    .any(|family| family.eq_ignore_ascii_case(option.package_family));
+                if ui.checkbox(&mut selected, option.label).changed() {
+                    if selected {
+                        self.iso_appx_removal_families
+                            .push(option.package_family.to_owned());
+                    } else {
+                        self.iso_appx_removal_families
+                            .retain(|family| !family.eq_ignore_ascii_case(option.package_family));
+                    }
+                }
+                ui.small(option.description);
+            }
+            if !self.iso_appx_removal_families.is_empty() {
+                ui.label(format!(
+                    "Выбрано действий удаления Appx: {}",
+                    self.iso_appx_removal_families.len()
+                ));
+            }
+
             if !selected_source_matches {
                 ui.colored_label(
                     egui::Color32::LIGHT_RED,
@@ -758,9 +787,10 @@ impl OurWindowsApp {
                 ));
                 for inventory in &report.inventories {
                     ui.small(format!(
-                        "{}: Appx {}, компоненты {}, драйверы {}, пакеты {}",
+                        "{}: Appx {}, удалено Appx {}, компоненты {}, драйверы {}, пакеты {}",
                         inventory.image_name,
                         inventory.provisioned_appx_packages.len(),
+                        inventory.removed_provisioned_appx_packages.len(),
                         inventory.optional_features.len(),
                         inventory.driver_packages.len(),
                         inventory.servicing_packages.len()
@@ -775,7 +805,7 @@ impl OurWindowsApp {
         ui.add_space(16.0);
         ui.separator();
         ui.small("Требуется Windows и DISM. Для создания загрузочного ISO нужен oscdimg.exe из Windows ADK (Deployment Tools). На диске должно быть достаточно места для копии установочных файлов, нового WIM и итогового ISO.");
-        ui.small("На этом этапе создаётся чистый ISO с выбранными редакциями. Удаление приложений и компонентов будет отдельным шагом с явным списком действий.");
+        ui.small("Удаление Appx выполняется только по отмеченным пунктам и только в копии install.wim. Исходный ISO не меняется; существующие пользовательские профили не затрагиваются.");
     }
 
     fn start_iso_picker(&mut self, kind: IsoPickerKind) {
@@ -828,6 +858,7 @@ impl OurWindowsApp {
         let plan = IsoBuildPlan {
             source_iso: inspection.source_iso.clone(),
             selected_image_indices: self.iso_selected_image_indices.clone(),
+            remove_provisioned_appx_families: self.iso_appx_removal_families.clone(),
             workspace_directory: PathBuf::from(self.iso_workspace_path.trim()),
             output_iso: PathBuf::from(self.iso_output_path.trim()),
             oscdimg_path: if self.iso_oscdimg_path.trim().is_empty() {

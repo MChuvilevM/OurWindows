@@ -9,8 +9,9 @@ use std::{
 
 use crate::{
     BuildProgress, BuildStage, ImageInventory, InstallImageKind, IsoBuildPlan, IsoBuildReport,
-    IsoBuilderError, IsoInspection, WindowsImageInfo, dism::parse_dism_image_info,
-    inventory::parse_image_inventory,
+    IsoBuilderError, IsoInspection, WindowsImageInfo, APPX_REMOVAL_OPTIONS,
+    dism::parse_dism_image_info,
+    inventory::{parse_image_inventory, parse_provisioned_appx_packages},
 };
 use serde::Serialize;
 
@@ -208,14 +209,36 @@ impl DismClient {
         image_index: u32,
         mount_directory: &Path,
     ) -> Result<(), IsoBuilderError> {
-        self.run(vec![
+        self.mount_image(image_file, image_index, mount_directory, true)
+    }
+
+    fn mount_image_for_servicing(
+        &self,
+        image_file: &Path,
+        image_index: u32,
+        mount_directory: &Path,
+    ) -> Result<(), IsoBuilderError> {
+        self.mount_image(image_file, image_index, mount_directory, false)
+    }
+
+    fn mount_image(
+        &self,
+        image_file: &Path,
+        image_index: u32,
+        mount_directory: &Path,
+        read_only: bool,
+    ) -> Result<(), IsoBuilderError> {
+        let mut args = vec![
             OsString::from("/Mount-Image"),
             path_argument("/ImageFile:", image_file),
             OsString::from(format!("/Index:{image_index}")),
             path_argument("/MountDir:", mount_directory),
-            OsString::from("/ReadOnly"),
-            OsString::from("/CheckIntegrity"),
-        ])?;
+        ];
+        if read_only {
+            args.push(OsString::from("/ReadOnly"));
+        }
+        args.push(OsString::from("/CheckIntegrity"));
+        self.run(args)?;
         Ok(())
     }
 
@@ -224,6 +247,40 @@ impl DismClient {
             OsString::from("/Unmount-Image"),
             path_argument("/MountDir:", mount_directory),
             OsString::from("/Discard"),
+        ])?;
+        Ok(())
+    }
+
+    fn dismount_image_commit(&self, mount_directory: &Path) -> Result<(), IsoBuilderError> {
+        self.run(vec![
+            OsString::from("/Unmount-Image"),
+            path_argument("/MountDir:", mount_directory),
+            OsString::from("/Commit"),
+            OsString::from("/CheckIntegrity"),
+        ])?;
+        Ok(())
+    }
+
+    fn get_provisioned_appx_packages(
+        &self,
+        mount_directory: &Path,
+    ) -> Result<Vec<crate::ProvisionedAppxInventory>, IsoBuilderError> {
+        let output = self.run(vec![
+            path_argument("/Image:", mount_directory),
+            OsString::from("/Get-ProvisionedAppxPackages"),
+        ])?;
+        Ok(parse_provisioned_appx_packages(&output))
+    }
+
+    fn remove_provisioned_appx_package(
+        &self,
+        mount_directory: &Path,
+        package_name: &str,
+    ) -> Result<(), IsoBuilderError> {
+        self.run(vec![
+            path_argument("/Image:", mount_directory),
+            OsString::from("/Remove-ProvisionedAppxPackage"),
+            OsString::from(format!("/PackageName:{package_name}")),
         ])?;
         Ok(())
     }
@@ -282,8 +339,32 @@ impl<'a> MountedWim<'a> {
         image_index: u32,
         mount_directory: PathBuf,
     ) -> Result<Self, IsoBuilderError> {
+        Self::mount_with_access(dism, image_file, image_index, mount_directory, true)
+    }
+
+    fn mount_for_servicing(
+        dism: &'a DismClient,
+        image_file: &Path,
+        image_index: u32,
+        mount_directory: PathBuf,
+    ) -> Result<Self, IsoBuilderError> {
+        Self::mount_with_access(dism, image_file, image_index, mount_directory, false)
+    }
+
+    fn mount_with_access(
+        dism: &'a DismClient,
+        image_file: &Path,
+        image_index: u32,
+        mount_directory: PathBuf,
+        read_only: bool,
+    ) -> Result<Self, IsoBuilderError> {
         fs::create_dir(&mount_directory)?;
-        if let Err(error) = dism.mount_image_read_only(image_file, image_index, &mount_directory) {
+        let mount_result = if read_only {
+            dism.mount_image_read_only(image_file, image_index, &mount_directory)
+        } else {
+            dism.mount_image_for_servicing(image_file, image_index, &mount_directory)
+        };
+        if let Err(error) = mount_result {
             let _ = fs::remove_dir(&mount_directory);
             return Err(error);
         }
@@ -309,6 +390,17 @@ impl<'a> MountedWim<'a> {
         fs::remove_dir(&self.mount_directory)?;
         Ok(())
     }
+
+    fn commit(&mut self) -> Result<(), IsoBuilderError> {
+        if !self.mounted {
+            return Ok(());
+        }
+
+        self.dism.dismount_image_commit(&self.mount_directory)?;
+        self.mounted = false;
+        fs::remove_dir(&self.mount_directory)?;
+        Ok(())
+    }
 }
 
 impl Drop for MountedWim<'_> {
@@ -323,6 +415,73 @@ impl Drop for MountedWim<'_> {
             let _ = fs::remove_dir(&self.mount_directory);
         }
     }
+}
+
+fn remove_provisioned_appx_packages(
+    dism: &DismClient,
+    wim_file: &Path,
+    exported_image: &WindowsImageInfo,
+    selected_families: &[String],
+    workspace: &Path,
+) -> Result<Vec<String>, IsoBuilderError> {
+    let mount_directory =
+        workspace.join(format!("servicing-mount-{}", exported_image.index));
+    let mut mounted = MountedWim::mount_for_servicing(
+        dism,
+        wim_file,
+        exported_image.index,
+        mount_directory,
+    )?;
+
+    let provisioned_packages = dism.get_provisioned_appx_packages(mounted.path())?;
+    let mut package_names = provisioned_packages
+        .iter()
+        .filter_map(|package| package.package_name.as_ref())
+        .filter(|package_name| {
+            selected_families
+                .iter()
+                .any(|family| package_matches_family(package_name, family))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    package_names.sort_unstable();
+    package_names.dedup();
+
+    for package_name in &package_names {
+        dism.remove_provisioned_appx_package(mounted.path(), package_name)?;
+    }
+
+    if package_names.is_empty() {
+        mounted.dismount()?;
+    } else {
+        mounted.commit()?;
+    }
+
+    Ok(package_names)
+}
+
+fn package_matches_family(package_name: &str, family: &str) -> bool {
+    package_name
+        .get(..family.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(family))
+        && package_name.as_bytes().get(family.len()) == Some(&b'_')
+}
+
+fn validate_appx_removal_selection(families: &[String]) -> Result<(), IsoBuilderError> {
+    let mut seen = std::collections::HashSet::new();
+    for family in families {
+        let normalized = family.to_ascii_lowercase();
+        if !seen.insert(normalized) {
+            return Err(IsoBuilderError::DuplicateAppxRemovalFamily(family.clone()));
+        }
+        if !APPX_REMOVAL_OPTIONS
+            .iter()
+            .any(|option| option.package_family.eq_ignore_ascii_case(family))
+        {
+            return Err(IsoBuilderError::UnknownAppxRemovalFamily(family.clone()));
+        }
+    }
+    Ok(())
 }
 
 fn collect_image_inventory(
@@ -642,6 +801,7 @@ where
     if plan.selected_image_indices.is_empty() {
         return Err(IsoBuilderError::NoImagesSelected);
     }
+    validate_appx_removal_selection(&plan.remove_provisioned_appx_families)?;
     validate_output_path(&plan.output_iso)?;
     let oscdimg = plan
         .oscdimg_path
@@ -776,6 +936,33 @@ where
         "созданном install.wim",
     )?;
 
+    let mut removed_appx_by_image = std::collections::BTreeMap::new();
+    if !plan.remove_provisioned_appx_families.is_empty() {
+        report_progress(BuildProgress {
+            stage: BuildStage::Servicing,
+            message: "Применение выбранных действий к offline-редакциям Windows".to_owned(),
+            completed: Some(0),
+            total: Some(exported_metadata.len() as u64),
+        });
+
+        for (position, exported_image) in exported_metadata.iter().enumerate() {
+            let removed = remove_provisioned_appx_packages(
+                &dism,
+                &destination_wim,
+                exported_image,
+                &plan.remove_provisioned_appx_families,
+                &workspace,
+            )?;
+            removed_appx_by_image.insert(exported_image.index, removed);
+            report_progress(BuildProgress {
+                stage: BuildStage::Servicing,
+                message: format!("Обслуживание завершено: {}", exported_image.name),
+                completed: Some((position + 1) as u64),
+                total: Some(exported_metadata.len() as u64),
+            });
+        }
+    }
+
     // С исходным ISO больше не работаем. Освобождаем его до offline inventory,
     // сохраняя пользовательские ранее смонтированные образы.
     mounted.dismount()?;
@@ -800,13 +987,16 @@ where
                 ))
             })?;
 
-        let inventory = collect_image_inventory(
+        let mut inventory = collect_image_inventory(
             &dism,
             &destination_wim,
             source_image,
             exported_image,
             &workspace,
         )?;
+        inventory.removed_provisioned_appx_packages = removed_appx_by_image
+            .remove(&exported_image.index)
+            .unwrap_or_default();
         report_progress(BuildProgress {
             stage: BuildStage::Inventory,
             message: format!("Инвентаризация завершена: {}", exported_image.name),
@@ -920,6 +1110,7 @@ where
             optional_features_count: inventory.optional_features.len(),
             driver_packages_count: inventory.driver_packages.len(),
             servicing_packages_count: inventory.servicing_packages.len(),
+            removed_provisioned_appx_count: inventory.removed_provisioned_appx_packages.len(),
         });
     }
 
@@ -1155,6 +1346,7 @@ struct ManifestImage {
     optional_features_count: usize,
     driver_packages_count: usize,
     servicing_packages_count: usize,
+    removed_provisioned_appx_count: usize,
 }
 
 fn file_name_or_fallback(path: &Path, fallback: &str) -> String {
@@ -1245,6 +1437,7 @@ mod manifest_tests {
                 optional_features_count: 45,
                 driver_packages_count: 3,
                 servicing_packages_count: 180,
+                removed_provisioned_appx_count: 2,
             }],
         }
     }
@@ -1535,6 +1728,46 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.2} ГиБ", bytes as f64 / GIB as f64)
     } else {
         format!("{:.0} МиБ", bytes as f64 / MIB as f64)
+    }
+}
+
+#[cfg(test)]
+mod appx_removal_tests {
+    use super::{package_matches_family, validate_appx_removal_selection};
+    use crate::{APPX_REMOVAL_OPTIONS, IsoBuilderError};
+
+    #[test]
+    fn family_matching_uses_an_exact_package_name_boundary() {
+        assert!(package_matches_family(
+            "Microsoft.BingNews_4.2.0.0_neutral__8wekyb3d8bbwe",
+            "Microsoft.BingNews"
+        ));
+        assert!(package_matches_family(
+            "microsoft.bingnews_4.2.0.0_neutral__8wekyb3d8bbwe",
+            "Microsoft.BingNews"
+        ));
+        assert!(!package_matches_family(
+            "Microsoft.BingNewsExtras_4.2.0.0_neutral__8wekyb3d8bbwe",
+            "Microsoft.BingNews"
+        ));
+        assert!(!package_matches_family("Microsoft.BingNews", "Microsoft.BingNews"));
+    }
+
+    #[test]
+    fn removal_selection_only_accepts_known_families() {
+        let family = APPX_REMOVAL_OPTIONS[0].package_family.to_owned();
+        assert!(validate_appx_removal_selection(std::slice::from_ref(&family)).is_ok());
+
+        let error = validate_appx_removal_selection(&["Unknown.App".to_owned()]).unwrap_err();
+        assert!(matches!(error, IsoBuilderError::UnknownAppxRemovalFamily(_)));
+    }
+
+    #[test]
+    fn duplicate_removal_families_are_rejected() {
+        let family = APPX_REMOVAL_OPTIONS[0].package_family.to_owned();
+        let error = validate_appx_removal_selection(&[family.clone(), family]).unwrap_err();
+
+        assert!(matches!(error, IsoBuilderError::DuplicateAppxRemovalFamily(_)));
     }
 }
 

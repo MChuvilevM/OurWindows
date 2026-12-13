@@ -51,16 +51,10 @@ fn field(record: &BTreeMap<String, String>, name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-pub(crate) fn parse_image_inventory(
-    source_index: u32,
-    exported_index: u32,
-    image_name: String,
+pub(crate) fn parse_provisioned_appx_packages(
     appx_output: &str,
-    feature_output: &str,
-    driver_output: &str,
-    package_output: &str,
-) -> ImageInventory {
-    let provisioned_appx_packages = parse_records(appx_output, "displayname")
+) -> Vec<ProvisionedAppxInventory> {
+    parse_records(appx_output, "displayname")
         .into_iter()
         .filter_map(|record| {
             let package_name = field(&record, "packagename");
@@ -75,7 +69,19 @@ pub(crate) fn parse_image_inventory(
                 resource_id: field(&record, "resourceid"),
             })
         })
-        .collect();
+        .collect()
+}
+
+pub(crate) fn parse_image_inventory(
+    source_index: u32,
+    exported_index: u32,
+    image_name: String,
+    appx_output: &str,
+    feature_output: &str,
+    driver_output: &str,
+    package_output: &str,
+) -> ImageInventory {
+    let provisioned_appx_packages = parse_provisioned_appx_packages(appx_output);
 
     let optional_features = parse_records(feature_output, "featurename")
         .into_iter()
@@ -119,6 +125,7 @@ pub(crate) fn parse_image_inventory(
         exported_index,
         image_name,
         provisioned_appx_packages,
+        removed_provisioned_appx_packages: Vec::new(),
         optional_features,
         driver_packages,
         servicing_packages,
@@ -127,7 +134,7 @@ pub(crate) fn parse_image_inventory(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_image_inventory;
+    use super::{parse_image_inventory, parse_provisioned_appx_packages};
 
     #[test]
     fn parses_all_inventory_categories() {
@@ -220,6 +227,19 @@ Release Type : Language Pack
         assert_eq!(
             inventory.servicing_packages[1].state.as_deref(),
             Some("Staged")
+        );
+    }
+
+    #[test]
+    fn parses_full_provisioned_appx_package_names() {
+        let output = "DisplayName : Microsoft.BingNews\nPackageName : Microsoft.BingNews_4.1.0.0_neutral__8wekyb3d8bbwe\nVersion : 4.1.0.0";
+        let packages = parse_provisioned_appx_packages(output);
+
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].display_name, "Microsoft.BingNews");
+        assert_eq!(
+            packages[0].package_name.as_deref(),
+            Some("Microsoft.BingNews_4.1.0.0_neutral__8wekyb3d8bbwe")
         );
     }
 
