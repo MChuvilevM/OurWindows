@@ -127,9 +127,7 @@ struct DismClient {
 impl DismClient {
     fn discover() -> Result<Self, IsoBuilderError> {
         let system_root = std::env::var_os("SystemRoot").ok_or(IsoBuilderError::DismNotFound)?;
-        let candidate = PathBuf::from(system_root)
-            .join("System32")
-            .join("Dism.exe");
+        let candidate = PathBuf::from(system_root).join("System32").join("Dism.exe");
         if candidate.is_file() {
             Ok(Self {
                 executable: candidate,
@@ -222,7 +220,9 @@ fn inspect_mounted_iso(
 
     if !bios_boot && !uefi_boot {
         return Err(IsoBuilderError::BootFileNotFound(
-            mounted.root.join("boot/etfsboot.com или efi/microsoft/boot/efisys.bin"),
+            mounted
+                .root
+                .join("boot/etfsboot.com или efi/microsoft/boot/efisys.bin"),
         ));
     }
 
@@ -249,11 +249,20 @@ fn find_install_image(
     for entry in fs::read_dir(sources_directory)? {
         let entry = entry?;
         let file_name = entry.file_name();
-        if file_name.to_string_lossy().eq_ignore_ascii_case("install.wim") {
+        if file_name
+            .to_string_lossy()
+            .eq_ignore_ascii_case("install.wim")
+        {
             wim = Some(entry.path());
-        } else if file_name.to_string_lossy().eq_ignore_ascii_case("install.esd") {
+        } else if file_name
+            .to_string_lossy()
+            .eq_ignore_ascii_case("install.esd")
+        {
             esd = Some(entry.path());
-        } else if file_name.to_string_lossy().eq_ignore_ascii_case("install.swm") {
+        } else if file_name
+            .to_string_lossy()
+            .eq_ignore_ascii_case("install.swm")
+        {
             swm_found = true;
         }
     }
@@ -376,7 +385,8 @@ where
 
     report_progress(BuildProgress {
         stage: BuildStage::CopyingMedia,
-        message: "Копирование установочных файлов. Исходный ISO открыт только для чтения.".to_owned(),
+        message: "Копирование установочных файлов. Исходный ISO открыт только для чтения."
+            .to_owned(),
         completed: Some(0),
         total: None,
     });
@@ -404,11 +414,7 @@ where
 
     let mut exported_images = Vec::with_capacity(selected_images.len());
     for (position, image) in selected_images.iter().enumerate() {
-        dism.export_image(
-            &source_install_image,
-            image.index,
-            &destination_wim,
-        )?;
+        dism.export_image(&source_install_image, image.index, &destination_wim)?;
         exported_images.push((*image).clone());
 
         report_progress(BuildProgress {
@@ -705,9 +711,8 @@ fn create_bootable_iso(
     match (has_bios_boot, has_uefi_boot) {
         (true, true) => {
             let bios = short_path_for_oscdimg(&media_directory.join("boot/etfsboot.com"))?;
-            let uefi = short_path_for_oscdimg(
-                &media_directory.join("efi/microsoft/boot/efisys.bin"),
-            )?;
+            let uefi =
+                short_path_for_oscdimg(&media_directory.join("efi/microsoft/boot/efisys.bin"))?;
 
             let mut boot_data = OsString::from("-bootdata:2#p0,e,b");
             boot_data.push(&bios);
@@ -767,10 +772,7 @@ fn create_bootable_iso(
 }
 
 fn short_path_for_oscdimg(path: &Path) -> Result<OsString, IsoBuilderError> {
-    use windows::{
-        Win32::Storage::FileSystem::GetShortPathNameW,
-        core::PCWSTR,
-    };
+    use windows::{Win32::Storage::FileSystem::GetShortPathNameW, core::PCWSTR};
 
     let mut input: Vec<u16> = path.as_os_str().encode_wide().collect();
     input.push(0);
@@ -778,12 +780,7 @@ fn short_path_for_oscdimg(path: &Path) -> Result<OsString, IsoBuilderError> {
 
     // SAFETY: input is a null-terminated UTF-16 path and buffer is writable
     // storage with a known capacity in UTF-16 code units.
-    let length = unsafe {
-        GetShortPathNameW(
-            PCWSTR(input.as_ptr()),
-            Some(buffer.as_mut_slice()),
-        )
-    };
+    let length = unsafe { GetShortPathNameW(PCWSTR(input.as_ptr()), Some(buffer.as_mut_slice())) };
 
     if length == 0 || length as usize >= buffer.len() {
         return Err(IsoBuilderError::BootPathContainsSpaces(path.to_path_buf()));
