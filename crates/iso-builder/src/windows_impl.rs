@@ -328,12 +328,7 @@ fn collect_image_inventory(
     workspace: &Path,
 ) -> Result<ImageInventory, IsoBuilderError> {
     let mount_directory = workspace.join(format!("inventory-mount-{}", exported_image.index));
-    let mut mounted = MountedWim::mount(
-        dism,
-        wim_file,
-        exported_image.index,
-        mount_directory,
-    )?;
+    let mut mounted = MountedWim::mount(dism, wim_file, exported_image.index, mount_directory)?;
 
     let inventory = dism.read_image_inventory(
         mounted.path(),
