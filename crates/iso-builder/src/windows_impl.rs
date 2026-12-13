@@ -1,7 +1,7 @@
 use std::{
     ffi::{OsStr, OsString},
-    fs::{self, File, OpenOptions},
-    io::{ErrorKind, copy},
+    fs,
+    io::ErrorKind,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -615,41 +615,49 @@ impl TemporaryIsoOutput {
             ));
         }
 
-        match fs::hard_link(&self.path, &self.final_path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                return Err(IsoBuilderError::OutputAlreadyExists(
-                    self.final_path.clone(),
-                ));
-            }
-            Err(_) => {
-                let mut source = File::open(&self.path)?;
-                let mut destination = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&self.final_path)
-                    .map_err(|error| {
-                        if error.kind() == ErrorKind::AlreadyExists {
-                            IsoBuilderError::OutputAlreadyExists(self.final_path.clone())
-                        } else {
-                            IsoBuilderError::Io(error)
-                        }
-                    })?;
-
-                if let Err(error) =
-                    copy(&mut source, &mut destination).and_then(|_| destination.sync_all())
-                {
-                    drop(destination);
-                    let _ = fs::remove_file(&self.final_path);
-                    return Err(IsoBuilderError::Io(error));
-                }
-            }
-        }
-
+        move_file_without_replacement(&self.path, &self.final_path)?;
         self.committed = true;
-        let _ = fs::remove_file(&self.path);
         Ok(())
     }
+}
+
+fn move_file_without_replacement(
+    source: &Path,
+    destination: &Path,
+) -> Result<(), IsoBuilderError> {
+    use windows::{
+        Win32::Storage::FileSystem::MoveFileW,
+        core::PCWSTR,
+    };
+
+    let source_wide = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let destination_wide = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+
+    // SAFETY: both paths are valid null-terminated UTF-16 strings which stay
+    // alive for the duration of the call. MoveFileW does not replace a target
+    // that already exists.
+    let result = unsafe {
+        MoveFileW(
+            PCWSTR(source_wide.as_ptr()),
+            PCWSTR(destination_wide.as_ptr()),
+        )
+    };
+
+    result.map_err(|error| {
+        if destination.exists() {
+            IsoBuilderError::OutputAlreadyExists(destination.to_path_buf())
+        } else {
+            IsoBuilderError::Io(std::io::Error::other(error.to_string()))
+        }
+    })
 }
 
 impl Drop for TemporaryIsoOutput {
