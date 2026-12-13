@@ -488,11 +488,7 @@ where
 
     let mut output_mount = MountedIso::mount(temporary_output.path())?;
     let (output_inspection, output_wim) = inspect_mounted_iso(&output_mount, &dism)?;
-    ensure_image_catalog_matches(
-        &selected_images,
-        &output_inspection.images,
-        "итоговом ISO",
-    )?;
+    ensure_image_catalog_matches(&selected_images, &output_inspection.images, "итоговом ISO")?;
     if !output_wim.is_file() {
         return Err(IsoBuilderError::VerificationFailed(
             "в итоговом ISO отсутствует sources/install.wim".to_owned(),
@@ -532,9 +528,7 @@ where
     })
 }
 
-fn image_identity(
-    image: &WindowsImageInfo,
-) -> (String, Option<String>, Option<String>) {
+fn image_identity(image: &WindowsImageInfo) -> (String, Option<String>, Option<String>) {
     (
         image.name.trim().to_ascii_lowercase(),
         image
@@ -642,8 +636,8 @@ impl TemporaryIsoOutput {
                         }
                     })?;
 
-                if let Err(error) = copy(&mut source, &mut destination)
-                    .and_then(|_| destination.sync_all())
+                if let Err(error) =
+                    copy(&mut source, &mut destination).and_then(|_| destination.sync_all())
                 {
                     drop(destination);
                     let _ = fs::remove_file(&self.final_path);
