@@ -6,7 +6,7 @@ use eframe::egui;
 use ourwindows_core::config::AppConfig;
 use performance_engine::{
     PowerPlanChange, PowerScheme, apply_power_scheme, list_power_schemes,
-    pending_power_plan_change, rollback_power_scheme,
+    discard_power_plan_change, pending_power_plan_change, rollback_power_scheme,
 };
 use std::path::PathBuf;
 use system_info::{SystemMonitor, SystemSnapshot};
@@ -42,6 +42,7 @@ enum Page {
 enum PendingPowerAction {
     Apply(String),
     Rollback,
+    DiscardRollback,
 }
 
 impl Default for OurWindowsApp {
@@ -343,17 +344,36 @@ impl OurWindowsApp {
                 self.pending_power_action = Some(PendingPowerAction::Apply(selected));
             }
 
-            if self.rollback_change.is_some() {
-                ui.add_space(10.0);
-                ui.group(|ui| {
+        }
+
+        if let Some(change) = &self.rollback_change {
+            let active_id = self
+                .power_schemes
+                .iter()
+                .find(|scheme| scheme.is_active)
+                .map(|scheme| scheme.id.as_str());
+            let rollback_conflict = active_id.is_some_and(|active| {
+                !active.eq_ignore_ascii_case(&change.applied_scheme)
+                    && !active.eq_ignore_ascii_case(&change.previous_scheme)
+            });
+
+            ui.add_space(10.0);
+            ui.group(|ui| {
+                if rollback_conflict {
+                    ui.strong("Запись отката устарела");
+                    ui.label("Текущую схему выбрал пользователь или другая программа. OurWindows не будет менять её автоматически.");
+                    if ui.button("Удалить только запись отката").clicked() {
+                        self.pending_power_action = Some(PendingPowerAction::DiscardRollback);
+                    }
+                } else {
                     ui.strong("Доступен возврат к предыдущей схеме");
                     ui.label("Исходная схема сохранена в журнале OurWindows.");
                     ui.label("Откат будет выполнен только если активной остаётся схема, установленная приложением.");
                     if ui.button("Вернуть предыдущую схему").clicked() {
                         self.pending_power_action = Some(PendingPowerAction::Rollback);
                     }
-                });
-            }
+                }
+            });
         }
 
         if let Some(message) = &self.power_status_message {
@@ -388,6 +408,10 @@ impl OurWindowsApp {
                         PendingPowerAction::Rollback => {
                             ui.label("OurWindows вернёт схему, которая была активна до последнего переключения.");
                             ui.label("Если схему уже изменили вручную или другой программой, откат будет остановлен.");
+                        }
+                        PendingPowerAction::DiscardRollback => {
+                            ui.label("Будет удалена только запись, необходимая для автоматического отката.");
+                            ui.label("Текущая схема электропитания Windows не изменится.");
                         }
                     }
                     ui.add_space(8.0);
@@ -434,6 +458,19 @@ impl OurWindowsApp {
                     }
                     Err(error) => {
                         self.power_status_message = Some(format!("Не удалось выполнить откат: {error}"));
+                    }
+                }
+            }
+            PendingPowerAction::DiscardRollback => {
+                match discard_power_plan_change(&self.power_plan_journal_path) {
+                    Ok(()) => {
+                        self.power_status_message =
+                            Some("Устаревшая запись отката удалена. Схема Windows не менялась.".to_owned());
+                        self.rollback_change = None;
+                    }
+                    Err(error) => {
+                        self.power_status_message =
+                            Some(format!("Не удалось удалить запись отката: {error}"));
                     }
                 }
             }
