@@ -29,12 +29,14 @@ enum Page {
 impl Default for OurWindowsApp {
     fn default() -> Self {
         let config_path = config_path();
-        let config = match AppConfig::load(&config_path) {
-            Ok(config) => config,
-            Err(error) => {
-                tracing::warn!(%error, "Не удалось загрузить настройки, используются значения по умолчанию");
-                AppConfig::default()
-            }
+        let (config, settings_message) = match AppConfig::load(&config_path) {
+            Ok(config) => (config, None),
+            Err(error) => (
+                AppConfig::default(),
+                Some(format!(
+                    "Не удалось загрузить настройки: {error}. Используются значения по умолчанию."
+                )),
+            ),
         };
 
         let mut system_monitor = SystemMonitor::new();
@@ -47,7 +49,7 @@ impl Default for OurWindowsApp {
             page: Page::Overview,
             config,
             config_path,
-            settings_message: None,
+            settings_message,
         }
     }
 }
