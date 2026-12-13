@@ -436,15 +436,17 @@ where
 
     report_progress(BuildProgress {
         stage: BuildStage::CreatingIso,
-        message: "Создание загрузочного ISO через oscdimg".to_owned(),
+        message: "Подготовка порядка загрузки и создание ISO через oscdimg".to_owned(),
         completed: None,
         total: None,
     });
 
+    let boot_order_file = create_boot_order_file(&media_directory, &workspace)?;
     create_bootable_iso(
         &oscdimg,
         &media_directory,
         &plan.output_iso,
+        &boot_order_file,
         inspection.has_bios_boot,
         inspection.has_uefi_boot,
     )?;
@@ -694,10 +696,55 @@ where
     Ok(())
 }
 
+fn create_boot_order_file(
+    media_directory: &Path,
+    workspace_directory: &Path,
+) -> Result<PathBuf, IsoBuilderError> {
+    const BOOT_ORDER: &[&str] = &[
+        "boot/bcd",
+        "boot/boot.sdi",
+        "boot/bootfix.bin",
+        "boot/bootsect.exe",
+        "boot/etfsboot.com",
+        "boot/memtest.efi",
+        "boot/memtest.exe",
+        "boot/en-us/bootsect.exe.mui",
+        "boot/fonts/chs_boot.ttf",
+        "boot/fonts/cht_boot.ttf",
+        "boot/fonts/jpn_boot.ttf",
+        "boot/fonts/kor_boot.ttf",
+        "boot/fonts/wgl4_boot.ttf",
+        "efi/boot/bootx64.efi",
+        "efi/boot/bootaa64.efi",
+        "efi/boot/bootia32.efi",
+        "efi/microsoft/boot/efisys.bin",
+        "sources/boot.wim",
+    ];
+
+    let mut entries = Vec::new();
+    for relative in BOOT_ORDER {
+        if media_directory.join(relative).is_file() {
+            entries.push(relative.replace('/', "\\"));
+        }
+    }
+
+    if entries.is_empty() {
+        return Err(IsoBuilderError::VerificationFailed(
+            "не удалось сформировать список файлов порядка загрузки".to_owned(),
+        ));
+    }
+
+    let order_file = workspace_directory.join("oscdimg-boot-order.txt");
+    let contents = format!("{}\r\n", entries.join("\r\n"));
+    fs::write(&order_file, contents.as_bytes())?;
+    Ok(order_file)
+}
+
 fn create_bootable_iso(
     oscdimg: &Path,
     media_directory: &Path,
     output_iso: &Path,
+    boot_order_file: &Path,
     has_bios_boot: bool,
     has_uefi_boot: bool,
 ) -> Result<(), IsoBuilderError> {
@@ -741,6 +788,11 @@ fn create_bootable_iso(
             ));
         }
     }
+
+    let short_order_file = short_path_for_oscdimg(boot_order_file)?;
+    let mut order_argument = OsString::from("-yo");
+    order_argument.push(short_order_file);
+    args.push(order_argument);
 
     args.push(media_directory.as_os_str().to_owned());
     args.push(output_iso.as_os_str().to_owned());
