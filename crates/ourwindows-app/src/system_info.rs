@@ -22,51 +22,63 @@ pub struct SystemSnapshot {
 }
 
 pub fn collect_system_snapshot() -> SystemSnapshot {
-    let mut system = System::new_all();
-    system.refresh_all();
+    let disks: Vec<DiskSnapshot> = Disks::new_with_refreshed_list()
+        .map(|disks| {
+            disks
+                .iter()
+                .map(|disk| DiskSnapshot {
+                    name: disk.name().to_string_lossy().into_owned(),
+                    mount_point: disk.mount_point().to_string_lossy().into_owned(),
+                    available: format_bytes(disk.available_space()),
+                    total: format_bytes(disk.total_space()),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
-    let total_memory = system.total_memory();
-    let used_memory = system.used_memory();
-
-    let memory_usage = if total_memory == 0 {
-        0.0
-    } else {
-        used_memory as f32 / total_memory as f32
+    let mut snapshot = SystemSnapshot {
+        os_name: System::long_os_version()
+            .unwrap_or_else(|_| "Версия Windows недоступна".to_owned()),
+        host_name: System::host_name()
+            .unwrap_or_else(|_| "Имя компьютера недоступно".to_owned()),
+        cpu_name: "Нет данных от системного источника".to_owned(),
+        logical_processors: 0,
+        cpu_usage: 0.0,
+        memory_summary: "Нет данных об оперативной памяти".to_owned(),
+        memory_usage: 0.0,
+        memory_usage_text: "Нет данных".to_owned(),
+        disks,
     };
 
-    let disks = Disks::new_with_refreshed_list()
-        .iter()
-        .map(|disk| DiskSnapshot {
-            name: disk.name().to_string_lossy().into_owned(),
-            mount_point: disk.mount_point().to_string_lossy().into_owned(),
-            available: format_bytes(disk.available_space()),
-            total: format_bytes(disk.total_space()),
-        })
-        .collect();
+    if let Ok(mut system) = System::new_all() {
+        system.refresh_all();
 
-    let cpu_name = system
-        .cpus()
-        .first()
-        .map(|cpu| cpu.brand().to_owned())
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Нет данных от системного источника".to_owned());
+        let total_memory = system.total_memory();
+        let used_memory = system.used_memory();
+        let memory_usage = if total_memory == 0 {
+            0.0
+        } else {
+            used_memory as f32 / total_memory as f32
+        };
 
-    SystemSnapshot {
-        os_name: System::long_os_version()
-            .unwrap_or_else(|| "Неизвестная версия Windows".to_owned()),
-        host_name: System::host_name().unwrap_or_else(|| "Имя компьютера неизвестно".to_owned()),
-        cpu_name,
-        logical_processors: system.cpus().len(),
-        cpu_usage: system.global_cpu_usage(),
-        memory_summary: format!(
+        snapshot.cpu_name = system
+            .cpus()
+            .first()
+            .map(|cpu| cpu.brand().to_owned())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "Нет данных от системного источника".to_owned());
+        snapshot.logical_processors = system.cpus().len();
+        snapshot.cpu_usage = system.global_cpu_usage();
+        snapshot.memory_summary = format!(
             "{} занято из {}",
             format_bytes(used_memory),
             format_bytes(total_memory)
-        ),
-        memory_usage,
-        memory_usage_text: format!("{:.1}% занято", memory_usage * 100.0),
-        disks,
+        );
+        snapshot.memory_usage = memory_usage;
+        snapshot.memory_usage_text = format!("{:.1}% занято", memory_usage * 100.0);
     }
+
+    snapshot
 }
 
 fn format_bytes(bytes: u64) -> String {

@@ -2,7 +2,7 @@
 mod system_info;
 
 use eframe::egui;
-use system_info::{SystemSnapshot, collect_system_snapshot};
+use system_info::{collect_system_snapshot, SystemSnapshot};
 
 struct OurWindowsApp {
     snapshot: SystemSnapshot,
@@ -30,13 +30,13 @@ impl Default for OurWindowsApp {
 }
 
 impl eframe::App for OurWindowsApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.refreshed_at.elapsed() >= std::time::Duration::from_secs(3) {
             self.snapshot = collect_system_snapshot();
             self.refreshed_at = std::time::Instant::now();
         }
 
-        egui::TopBottomPanel::top("header").show(ctx, |ui| {
+        egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("OurWindows");
                 ui.label("Управление системой Windows");
@@ -46,10 +46,10 @@ impl eframe::App for OurWindowsApp {
             });
         });
 
-        egui::SidePanel::left("navigation")
+        egui::Panel::left("navigation")
             .resizable(false)
-            .default_width(190.0)
-            .show(ctx, |ui| {
+            .default_size(190.0)
+            .show(ui, |ui| {
                 ui.add_space(12.0);
                 ui.heading("Разделы");
                 ui.separator();
@@ -71,7 +71,7 @@ impl eframe::App for OurWindowsApp {
                 });
             });
 
-        egui::CentralPanel::default().show(ctx, |ui| match self.page {
+        egui::CentralPanel::default().show(ui, |ui| match self.page {
             Page::Overview => self.show_overview(ui),
             Page::Optimisation => planned(
                 ui,
@@ -95,7 +95,8 @@ impl eframe::App for OurWindowsApp {
             ),
         });
 
-        ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
     }
 }
 
@@ -129,7 +130,7 @@ impl OurWindowsApp {
         ui.heading("Накопители");
 
         if self.snapshot.disks.is_empty() {
-            ui.label("Системный источник не вернул сведения о накопителях.");
+            ui.label("Нет данных о накопителях или источник информации недоступен.");
         } else {
             for disk in &self.snapshot.disks {
                 ui.group(|ui| {

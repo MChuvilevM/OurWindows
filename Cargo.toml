@@ -7,12 +7,12 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
-repository = "https://github.com/MChuvilevM/OurWindows"
-description = "Открытый инструмент для настройки, обслуживания и диагностики Windows на Rust."
-readme = "README.md"
 
 [workspace.metadata.ourwindows]
 language = "ru-RU"
+repository = "https://github.com/MChuvilevM/OurWindows"
+description = "Открытый инструмент для настройки, обслуживания и диагностики Windows на Rust."
+readme = "README.md"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
