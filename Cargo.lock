@@ -1581,10 +1581,11 @@ name = "iso-builder"
 version = "0.1.0"
 dependencies = [
  "ourwindows-core",
+ "serde",
  "thiserror 2.0.21",
+ "toml",
  "windows",
 ]
-
 [[package]]
 name = "itertools"
 version = "0.15.0"
