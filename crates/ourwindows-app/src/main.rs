@@ -677,15 +677,12 @@ impl OurWindowsApp {
                 && total > 0
             {
                 let fraction = (completed as f32 / total as f32).clamp(0.0, 1.0);
-                ui.add(
-                    egui::ProgressBar::new(fraction)
-                        .text(format!(
-                            "{} / {} ({:.1}%)",
-                            format_size(completed),
-                            format_size(total),
-                            fraction * 100.0
-                        )),
-                );
+                ui.add(egui::ProgressBar::new(fraction).text(format!(
+                    "{} / {} ({:.1}%)",
+                    format_size(completed),
+                    format_size(total),
+                    fraction * 100.0
+                )));
             }
         }
 
@@ -730,7 +727,8 @@ impl OurWindowsApp {
         self.iso_selected_image_indices.clear();
         self.iso_progress = None;
         self.iso_build_report = None;
-        self.iso_status_message = Some("Проверка ISO и чтение списка редакций через DISM...".to_owned());
+        self.iso_status_message =
+            Some("Проверка ISO и чтение списка редакций через DISM...".to_owned());
 
         thread::spawn(move || {
             let result = inspect_iso(&source_iso).map_err(|error| error.to_string());
@@ -765,7 +763,8 @@ impl OurWindowsApp {
         self.iso_worker_running = true;
         self.iso_progress = None;
         self.iso_build_report = None;
-        self.iso_status_message = Some("Подготовка рабочей папки и экспорт выбранных редакций...".to_owned());
+        self.iso_status_message =
+            Some("Подготовка рабочей папки и экспорт выбранных редакций...".to_owned());
 
         thread::spawn(move || {
             let mut last_bytes = 0u64;
