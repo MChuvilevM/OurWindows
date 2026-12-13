@@ -276,7 +276,8 @@ fn find_install_image(
 
 pub fn inspect_iso(source_iso: &Path) -> Result<IsoInspection, IsoBuilderError> {
     validate_source_iso(source_iso)?;
-    let mounted = MountedIso::mount(source_iso)?;
+    let source_iso = source_iso.canonicalize()?;
+    let mounted = MountedIso::mount(&source_iso)?;
     let dism = DismClient::discover()?;
     let (inspection, _) = inspect_mounted_iso(&mounted, &dism)?;
     Ok(inspection)
@@ -329,6 +330,7 @@ where
     });
 
     validate_source_iso(&plan.source_iso)?;
+    let source_iso = plan.source_iso.canonicalize()?;
     if plan.selected_image_indices.is_empty() {
         return Err(IsoBuilderError::NoImagesSelected);
     }
@@ -352,7 +354,7 @@ where
     let output_parent = output_parent.canonicalize()?;
     let canonical_output = output_parent.join(output_name);
 
-    let mounted = MountedIso::mount(&plan.source_iso)?;
+    let mounted = MountedIso::mount(&source_iso)?;
     let dism = DismClient::discover()?;
     let (inspection, source_install_image) = inspect_mounted_iso(&mounted, &dism)?;
     validate_selected_images(&inspection.images, &plan.selected_image_indices)?;
@@ -527,9 +529,11 @@ fn validate_output_path(output_iso: &Path) -> Result<(), IsoBuilderError> {
             output_iso.to_path_buf(),
         ));
     }
-    if let Some(parent) = output_iso.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    let parent = output_iso
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
     Ok(())
 }
 
