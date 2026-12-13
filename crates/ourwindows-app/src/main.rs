@@ -5,7 +5,7 @@ mod system_info;
 use eframe::egui;
 use ourwindows_core::config::AppConfig;
 use std::path::PathBuf;
-use system_info::{SystemMonitor, SystemSnapshot, format_bytes};
+use system_info::{SystemMonitor, SystemSnapshot};
 
 struct OurWindowsApp {
     snapshot: SystemSnapshot,
@@ -161,10 +161,10 @@ impl OurWindowsApp {
                                 ui.strong(&adapter.name);
 
                                 let mut details = Vec::new();
-                                if adapter.is_primary {
+                                if adapter.is_primary == Some(true) {
                                     details.push("основной адаптер");
                                 }
-                                if adapter.is_attached_to_desktop {
+                                if adapter.is_attached_to_desktop == Some(true) {
                                     details.push("подключён к рабочему столу");
                                 }
                                 if adapter.is_software == Some(true) {
