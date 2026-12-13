@@ -3,12 +3,21 @@ mod gpu_info;
 mod system_info;
 
 use eframe::egui;
+use iso_builder::{
+    BuildProgress, BuildStage, IsoBuildPlan, IsoBuildReport, IsoInspection, build_iso,
+    find_oscdimg, inspect_iso,
+};
 use ourwindows_core::config::AppConfig;
 use performance_engine::{
     PowerPlanChange, PowerScheme, apply_power_scheme, discard_power_plan_change,
     list_power_schemes, pending_power_plan_change, rollback_power_scheme,
 };
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+    time::Instant,
+};
 use system_info::{SystemMonitor, SystemSnapshot};
 
 struct OurWindowsApp {
@@ -26,6 +35,17 @@ struct OurWindowsApp {
     pending_power_action: Option<PendingPowerAction>,
     power_plan_journal_path: PathBuf,
     rollback_change: Option<PowerPlanChange>,
+    iso_source_path: String,
+    iso_workspace_path: String,
+    iso_output_path: String,
+    iso_oscdimg_path: String,
+    iso_inspection: Option<IsoInspection>,
+    iso_selected_image_indices: Vec<u32>,
+    iso_status_message: Option<String>,
+    iso_progress: Option<BuildProgress>,
+    iso_build_report: Option<IsoBuildReport>,
+    iso_worker_rx: Option<Receiver<IsoWorkerMessage>>,
+    iso_worker_running: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -43,6 +63,12 @@ enum PendingPowerAction {
     Apply(String),
     Rollback,
     DiscardRollback,
+}
+
+enum IsoWorkerMessage {
+    Inspected(Result<IsoInspection, String>),
+    Progress(BuildProgress),
+    Built(Result<IsoBuildReport, String>),
 }
 
 impl Default for OurWindowsApp {
@@ -95,12 +121,26 @@ impl Default for OurWindowsApp {
             pending_power_action: None,
             power_plan_journal_path,
             rollback_change,
+            iso_source_path: String::new(),
+            iso_workspace_path: String::new(),
+            iso_output_path: String::new(),
+            iso_oscdimg_path: find_oscdimg()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            iso_inspection: None,
+            iso_selected_image_indices: Vec::new(),
+            iso_status_message: None,
+            iso_progress: None,
+            iso_build_report: None,
+            iso_worker_rx: None,
+            iso_worker_running: false,
         }
     }
 }
 
 impl eframe::App for OurWindowsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll_iso_worker();
         let refresh_interval = self.config.refresh_interval_seconds.clamp(1, 60);
         if self.refreshed_at.elapsed() >= std::time::Duration::from_secs(refresh_interval) {
             self.snapshot = self.system_monitor.collect_snapshot();
@@ -147,11 +187,7 @@ impl eframe::App for OurWindowsApp {
             Page::Overview => self.show_overview(ui),
             Page::Settings => self.show_settings(ui),
             Page::Optimisation => self.show_optimisation(ui),
-            Page::IsoBuilder => planned(
-                ui,
-                "Создание образа Windows",
-                "Выбор официального ISO пользователя, проверка целостности и обслуживание через DISM пока не реализованы. Эта версия не изменяет образы.",
-            ),
+            Page::IsoBuilder => self.show_iso_builder(ui),
             Page::Benchmarks => planned(
                 ui,
                 "Тестирование производительности",
