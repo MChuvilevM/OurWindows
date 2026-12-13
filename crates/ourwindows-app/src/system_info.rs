@@ -1,4 +1,4 @@
-use crate::gpu_info::{self, GpuAdapterSnapshot};
+use crate::gpu_info::GpuAdapterSnapshot;
 use sysinfo::{Disks, System};
 
 #[derive(Clone, Debug)]
