@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod gpu_info;
 mod system_info;
 
 use eframe::egui;
@@ -150,11 +151,27 @@ impl OurWindowsApp {
                     &self.snapshot.logical_processors.to_string(),
                 );
                 fact(ui, "Оперативная память", &self.snapshot.memory_summary);
-                fact(
-                    ui,
-                    "Видеокарта",
-                    "Нет данных: сбор информации пока не реализован",
-                );
+                if self.snapshot.gpu_adapters.is_empty() {
+                    fact(ui, "Видеокарта", "Графические адаптеры не обнаружены");
+                } else {
+                    ui.strong("Видеокарта");
+                    ui.vertical(|ui| {
+                        for adapter in &self.snapshot.gpu_adapters {
+                            ui.label(&adapter.name);
+                            let mut details = Vec::new();
+                            if adapter.is_primary {
+                                details.push("основной адаптер");
+                            }
+                            if adapter.is_attached_to_desktop {
+                                details.push("подключён к рабочему столу");
+                            }
+                            if !details.is_empty() {
+                                ui.small(details.join(" | "));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
             });
 
         ui.add_space(18.0);
