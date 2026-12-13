@@ -1004,3 +1004,122 @@ fn short_path_for_oscdimg(path: &Path) -> Result<OsString, IsoBuilderError> {
 
     Ok(short_path)
 }
+
+#[cfg(test)]
+mod publication_tests {
+    use super::{TemporaryIsoOutput, ensure_image_catalog_matches, move_file_without_replacement};
+    use crate::{IsoBuilderError, WindowsImageInfo};
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temporary_directory(label: &str) -> PathBuf {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "ourwindows-iso-{label}-{}-{timestamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).unwrap();
+        path
+    }
+
+    fn image(index: u32, name: &str) -> WindowsImageInfo {
+        WindowsImageInfo {
+            index,
+            name: name.to_owned(),
+            description: Some(name.to_owned()),
+            architecture: Some("x64".to_owned()),
+            version: Some("10.0.26100".to_owned()),
+            size_bytes: Some(1_024),
+            languages: vec!["en-US".to_owned()],
+        }
+    }
+
+    #[test]
+    fn move_file_without_replacement_moves_the_completed_iso() {
+        let directory = temporary_directory("move-success");
+        let source = directory.join("temporary.iso");
+        let destination = directory.join("result.iso");
+        fs::write(&source, b"complete ISO").unwrap();
+
+        move_file_without_replacement(&source, &destination).unwrap();
+
+        assert!(!source.exists());
+        assert_eq!(fs::read(&destination).unwrap(), b"complete ISO");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn move_file_without_replacement_preserves_existing_destination() {
+        let directory = temporary_directory("move-existing");
+        let source = directory.join("temporary.iso");
+        let destination = directory.join("result.iso");
+        fs::write(&source, b"new ISO").unwrap();
+        fs::write(&destination, b"user file").unwrap();
+
+        let error = move_file_without_replacement(&source, &destination).unwrap_err();
+
+        assert!(matches!(error, IsoBuilderError::OutputAlreadyExists(_)));
+        assert_eq!(fs::read(&source).unwrap(), b"new ISO");
+        assert_eq!(fs::read(&destination).unwrap(), b"user file");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn temporary_output_removes_unpublished_file_on_drop() {
+        let directory = temporary_directory("drop");
+        let destination = directory.join("result.iso");
+        let temporary = TemporaryIsoOutput::new(&destination).unwrap();
+        let temporary_path = temporary.path().to_path_buf();
+        fs::write(&temporary_path, b"unfinished ISO").unwrap();
+
+        drop(temporary);
+
+        assert!(!temporary_path.exists());
+        assert!(!destination.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn temporary_output_commit_does_not_replace_existing_file() {
+        let directory = temporary_directory("commit-existing");
+        let destination = directory.join("result.iso");
+        let temporary = TemporaryIsoOutput::new(&destination).unwrap();
+        let temporary_path = temporary.path().to_path_buf();
+        fs::write(&temporary_path, b"new ISO").unwrap();
+        fs::write(&destination, b"user file").unwrap();
+
+        let error = temporary.commit().unwrap_err();
+
+        assert!(matches!(error, IsoBuilderError::OutputAlreadyExists(_)));
+        assert!(!temporary_path.exists());
+        assert_eq!(fs::read(&destination).unwrap(), b"user file");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn image_catalog_verification_accepts_reindexed_exports() {
+        let home = image(1, "Windows 11 Home");
+        let pro = image(2, "Windows 11 Pro");
+        let expected = [&home, &pro];
+        let actual = [image(1, "Windows 11 Pro"), image(2, "Windows 11 Home")];
+
+        ensure_image_catalog_matches(&expected, &actual, "тестовом WIM").unwrap();
+    }
+
+    #[test]
+    fn image_catalog_verification_rejects_missing_or_changed_editions() {
+        let home = image(1, "Windows 11 Home");
+        let pro = image(2, "Windows 11 Pro");
+        let expected = [&home, &pro];
+        let actual = [image(1, "Windows 11 Home"), image(2, "Windows 11 Enterprise")];
+
+        assert!(ensure_image_catalog_matches(&expected, &actual, "тестовом WIM").is_err());
+        assert!(ensure_image_catalog_matches(&expected, &[image(1, "Windows 11 Home")], "тестовом WIM").is_err());
+    }
+}
