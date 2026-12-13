@@ -349,6 +349,31 @@ mod tests {
     }
 
     #[test]
+    fn rollback_journal_is_persisted_and_loaded() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "ourwindows-power-plan-{}-{stamp}",
+            std::process::id()
+        ));
+        let path = directory.join("power-plan-rollback.toml");
+        let change = PowerPlanChange {
+            previous_scheme: "381b4222-f694-41f0-9685-ff5bb260df2e".to_owned(),
+            applied_scheme: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c".to_owned(),
+        };
+
+        super::write_journal(&path, &change).unwrap();
+        assert_eq!(super::read_journal(&path).unwrap(), change);
+        assert_eq!(super::pending_power_plan_change(&path).unwrap(), Some(change));
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn journal_rejects_unknown_fields() {
         let journal = r#"
 previous_scheme = "381b4222-f694-41f0-9685-ff5bb260df2e"
