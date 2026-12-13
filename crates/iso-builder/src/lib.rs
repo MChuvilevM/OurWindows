@@ -5,7 +5,32 @@
 //! oscdimg из Windows ADK.
 
 mod dism;
+#[cfg(windows)]
 mod windows_impl;
+#[cfg(not(windows))]
+mod windows_impl {
+    use std::path::{Path, PathBuf};
+
+    use crate::{BuildProgress, IsoBuildPlan, IsoBuildReport, IsoBuilderError, IsoInspection};
+
+    pub fn inspect_iso(_source_iso: &Path) -> Result<IsoInspection, IsoBuilderError> {
+        Err(IsoBuilderError::UnsupportedPlatform)
+    }
+
+    pub fn find_oscdimg() -> Option<PathBuf> {
+        None
+    }
+
+    pub fn build_iso<F>(
+        _plan: &IsoBuildPlan,
+        _report_progress: &mut F,
+    ) -> Result<IsoBuildReport, IsoBuilderError>
+    where
+        F: FnMut(BuildProgress),
+    {
+        Err(IsoBuilderError::UnsupportedPlatform)
+    }
+}
 
 use std::path::{Path, PathBuf};
 use thiserror::Error;
