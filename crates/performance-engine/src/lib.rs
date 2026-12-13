@@ -184,7 +184,7 @@ mod platform {
     use windows::{
         Win32::Foundation::{ERROR_NO_MORE_ITEMS, HLOCAL, LocalFree},
         Win32::System::Power::{
-            ACCESS_FRIENDLY_NAME, ACCESS_SCHEME, PowerEnumerate, PowerGetActiveScheme,
+            ACCESS_SCHEME, PowerEnumerate, PowerGetActiveScheme,
             PowerReadFriendlyName, PowerSetActiveScheme,
         },
         core::GUID,
