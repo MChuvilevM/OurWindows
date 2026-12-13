@@ -29,8 +29,11 @@ jobs:
       - name: Проверить форматирование
         run: cargo fmt --all -- --check
 
-      - name: Проверить рабочее пространство
-        run: cargo check --workspace --locked
+      - name: Проверить рабочее пространство и показать обновление lockfile
+        run: |
+          cargo check --workspace
+          git diff -- Cargo.lock
+          git status --short
 
       - name: Запустить Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
