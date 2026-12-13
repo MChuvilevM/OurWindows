@@ -1584,6 +1584,7 @@ dependencies = [
  "thiserror 2.0.21",
  "windows",
 ]
+
 [[package]]
 name = "itertools"
 version = "0.15.0"
@@ -2374,6 +2375,7 @@ name = "ourwindows-app"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "iso-builder",
  "ourwindows-core",
  "performance-engine",
  "sysinfo",
