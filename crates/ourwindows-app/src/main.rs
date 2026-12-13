@@ -5,8 +5,8 @@ mod system_info;
 use eframe::egui;
 use ourwindows_core::config::AppConfig;
 use performance_engine::{
-    PowerPlanChange, PowerScheme, apply_power_scheme, list_power_schemes,
-    discard_power_plan_change, pending_power_plan_change, rollback_power_scheme,
+    PowerPlanChange, PowerScheme, apply_power_scheme, discard_power_plan_change,
+    list_power_schemes, pending_power_plan_change, rollback_power_scheme,
 };
 use std::path::PathBuf;
 use system_info::{SystemMonitor, SystemSnapshot};
@@ -282,7 +282,10 @@ impl OurWindowsApp {
         ui.add_space(12.0);
 
         if let Some(error) = &self.power_engine_error {
-            ui.colored_label(egui::Color32::LIGHT_RED, format!("Не удалось получить данные: {error}"));
+            ui.colored_label(
+                egui::Color32::LIGHT_RED,
+                format!("Не удалось получить данные: {error}"),
+            );
         }
 
         let active_scheme = self.power_schemes.iter().find(|scheme| scheme.is_active);
@@ -329,9 +332,9 @@ impl OurWindowsApp {
                 .selected_power_scheme
                 .as_deref()
                 .is_some_and(|selected| {
-                    self.power_schemes.iter().any(|scheme| {
-                        scheme.id.eq_ignore_ascii_case(selected) && !scheme.is_active
-                    })
+                    self.power_schemes
+                        .iter()
+                        .any(|scheme| scheme.id.eq_ignore_ascii_case(selected) && !scheme.is_active)
                 })
                 && self.rollback_change.is_none()
                 && self.power_engine_error.is_none();
@@ -343,7 +346,6 @@ impl OurWindowsApp {
             {
                 self.pending_power_action = Some(PendingPowerAction::Apply(selected));
             }
-
         }
 
         if let Some(change) = &self.rollback_change {
@@ -440,12 +442,15 @@ impl OurWindowsApp {
             PendingPowerAction::Apply(scheme_id) => {
                 match apply_power_scheme(&scheme_id, &self.power_plan_journal_path) {
                     Ok(change) => {
-                        self.power_status_message =
-                            Some("Схема электропитания изменена. Исходная схема сохранена для отката.".to_owned());
+                        self.power_status_message = Some(
+                            "Схема электропитания изменена. Исходная схема сохранена для отката."
+                                .to_owned(),
+                        );
                         self.rollback_change = Some(change);
                     }
                     Err(error) => {
-                        self.power_status_message = Some(format!("Не удалось изменить схему: {error}"));
+                        self.power_status_message =
+                            Some(format!("Не удалось изменить схему: {error}"));
                     }
                 }
             }
@@ -457,15 +462,18 @@ impl OurWindowsApp {
                         self.rollback_change = None;
                     }
                     Err(error) => {
-                        self.power_status_message = Some(format!("Не удалось выполнить откат: {error}"));
+                        self.power_status_message =
+                            Some(format!("Не удалось выполнить откат: {error}"));
                     }
                 }
             }
             PendingPowerAction::DiscardRollback => {
                 match discard_power_plan_change(&self.power_plan_journal_path) {
                     Ok(()) => {
-                        self.power_status_message =
-                            Some("Устаревшая запись отката удалена. Схема Windows не менялась.".to_owned());
+                        self.power_status_message = Some(
+                            "Устаревшая запись отката удалена. Схема Windows не менялась."
+                                .to_owned(),
+                        );
                         self.rollback_change = None;
                     }
                     Err(error) => {
