@@ -677,12 +677,15 @@ impl OurWindowsApp {
                 && total > 0
             {
                 let fraction = (completed as f32 / total as f32).clamp(0.0, 1.0);
-                ui.add(egui::ProgressBar::new(fraction).text(format!(
-                    "{} / {} ({:.1}%)",
-                    format_size(completed),
-                    format_size(total),
-                    fraction * 100.0
-                )));
+                let detail = if progress.stage == BuildStage::CopyingMedia {
+                    format!("{} / {}", format_size(completed), format_size(total))
+                } else {
+                    format!("{completed} / {total}")
+                };
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .text(format!("{detail} ({:.1}%)", fraction * 100.0)),
+                );
             }
         }
 
