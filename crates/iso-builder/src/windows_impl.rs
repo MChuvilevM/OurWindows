@@ -913,7 +913,8 @@ mod manifest_tests {
 
     #[test]
     fn file_name_helper_does_not_expose_parent_directories() {
-        let file_name = file_name_or_fallback(Path::new(r"C:\Users\Alice\Windows.iso"), "fallback.iso");
+        let file_name =
+            file_name_or_fallback(Path::new(r"C:\Users\Alice\Windows.iso"), "fallback.iso");
 
         assert_eq!(file_name, "Windows.iso");
     }
