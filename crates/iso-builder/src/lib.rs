@@ -90,6 +90,7 @@ pub struct IsoBuildPlan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildStage {
     Preparing,
+    CheckingSpace,
     CopyingMedia,
     ExportingImages,
     CreatingIso,
@@ -147,6 +148,14 @@ pub enum IsoBuilderError {
     OutputInsideWorkspace,
     #[error("рабочая папка не должна находиться на исходном ISO")]
     WorkspaceOnSourceImage,
+    #[error("недостаточно свободного места на {volume}: требуется около {required_bytes} байт, доступно {available_bytes} байт")]
+    InsufficientDiskSpace {
+        volume: PathBuf,
+        required_bytes: u64,
+        available_bytes: u64,
+    },
+    #[error("не удалось проверить свободное место для {path}: {message}")]
+    DiskSpaceQueryFailed { path: PathBuf, message: String },
     #[error(
         "Windows не создала короткое имя для пути загрузчика. Выберите рабочую папку без пробелов: {0}"
     )]
@@ -230,6 +239,7 @@ mod tests {
     fn build_stages_are_distinct_and_ordered_by_workflow() {
         let stages = [
             BuildStage::Preparing,
+            BuildStage::CheckingSpace,
             BuildStage::CopyingMedia,
             BuildStage::ExportingImages,
             BuildStage::CreatingIso,
