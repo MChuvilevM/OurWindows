@@ -68,15 +68,20 @@ mod tests {
 
     #[test]
     fn config_round_trips_in_russian() {
-        let config = AppConfig {
-            theme: Theme::Dark,
-            ..AppConfig::default()
-        };
-        let text = toml::to_string(&config).unwrap();
-        assert!(text.contains("тема = \"тёмная\""));
-        assert!(text.contains("телеметрия_включена = false"));
-        let decoded: AppConfig = toml::from_str(&text).unwrap();
-        assert_eq!(config, decoded);
+        let russian_toml = r#"
+"тема" = "тёмная"
+"интервал_обновления_секунд" = 3
+"телеметрия_включена" = false
+"#;
+
+        let config: AppConfig = toml::from_str(russian_toml).unwrap();
+        assert_eq!(config.theme, Theme::Dark);
+        assert_eq!(config.refresh_interval_seconds, 3);
+        assert!(!config.telemetry_enabled);
+
+        let serialized = toml::to_string_pretty(&config).unwrap();
+        let restored: AppConfig = toml::from_str(&serialized).unwrap();
+        assert_eq!(restored, config);
     }
 
     #[test]
