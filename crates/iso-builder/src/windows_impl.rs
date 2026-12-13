@@ -8,8 +8,9 @@ use std::{
 };
 
 use crate::{
-    BuildProgress, BuildStage, InstallImageKind, IsoBuildPlan, IsoBuildReport, IsoBuilderError,
-    IsoInspection, WindowsImageInfo, dism::parse_dism_image_info,
+    BuildProgress, BuildStage, ImageInventory, InstallImageKind, IsoBuildPlan, IsoBuildReport,
+    IsoBuilderError, IsoInspection, WindowsImageInfo, dism::parse_dism_image_info,
+    inventory::parse_image_inventory,
 };
 use serde::Serialize;
 
@@ -194,6 +195,172 @@ impl DismClient {
         self.run(args)?;
         Ok(())
     }
+
+    fn mount_image_read_only(
+        &self,
+        image_file: &Path,
+        image_index: u32,
+        mount_directory: &Path,
+    ) -> Result<(), IsoBuilderError> {
+        self.run(vec![
+            OsString::from("/Mount-Image"),
+            path_argument("/ImageFile:", image_file),
+            OsString::from(format!("/Index:{image_index}")),
+            path_argument("/MountDir:", mount_directory),
+            OsString::from("/ReadOnly"),
+            OsString::from("/CheckIntegrity"),
+        ])?;
+        Ok(())
+    }
+
+    fn dismount_image_discard(&self, mount_directory: &Path) -> Result<(), IsoBuilderError> {
+        self.run(vec![
+            OsString::from("/Unmount-Image"),
+            path_argument("/MountDir:", mount_directory),
+            OsString::from("/Discard"),
+        ])?;
+        Ok(())
+    }
+
+    fn read_image_inventory(
+        &self,
+        mount_directory: &Path,
+        source_index: u32,
+        exported_index: u32,
+        image_name: String,
+    ) -> Result<ImageInventory, IsoBuilderError> {
+        let image_argument = path_argument("/Image:", mount_directory);
+        let appx = self.run(vec![
+            image_argument.clone(),
+            OsString::from("/Get-ProvisionedAppxPackages"),
+        ])?;
+        let features = self.run(vec![
+            image_argument.clone(),
+            OsString::from("/Get-Features"),
+            OsString::from("/Format:List"),
+        ])?;
+        let drivers = self.run(vec![
+            image_argument.clone(),
+            OsString::from("/Get-Drivers"),
+            OsString::from("/All"),
+            OsString::from("/Format:List"),
+        ])?;
+        let packages = self.run(vec![
+            image_argument,
+            OsString::from("/Get-Packages"),
+            OsString::from("/Format:List"),
+        ])?;
+
+        Ok(parse_image_inventory(
+            source_index,
+            exported_index,
+            image_name,
+            &appx,
+            &features,
+            &drivers,
+            &packages,
+        ))
+    }
+}
+
+struct MountedWim<'a> {
+    dism: &'a DismClient,
+    mount_directory: PathBuf,
+    mounted: bool,
+}
+
+impl<'a> MountedWim<'a> {
+    fn mount(
+        dism: &'a DismClient,
+        image_file: &Path,
+        image_index: u32,
+        mount_directory: PathBuf,
+    ) -> Result<Self, IsoBuilderError> {
+        fs::create_dir(&mount_directory)?;
+        if let Err(error) = dism.mount_image_read_only(image_file, image_index, &mount_directory) {
+            let _ = fs::remove_dir(&mount_directory);
+            return Err(error);
+        }
+
+        Ok(Self {
+            dism,
+            mount_directory,
+            mounted: true,
+        })
+    }
+
+    fn path(&self) -> &Path {
+        &self.mount_directory
+    }
+
+    fn dismount(&mut self) -> Result<(), IsoBuilderError> {
+        if !self.mounted {
+            return Ok(());
+        }
+
+        self.dism.dismount_image_discard(&self.mount_directory)?;
+        self.mounted = false;
+        fs::remove_dir(&self.mount_directory)?;
+        Ok(())
+    }
+}
+
+impl Drop for MountedWim<'_> {
+    fn drop(&mut self) {
+        if self.mounted {
+            if self
+                .dism
+                .dismount_image_discard(&self.mount_directory)
+                .is_ok()
+            {
+                self.mounted = false;
+                let _ = fs::remove_dir(&self.mount_directory);
+            }
+        }
+    }
+}
+
+fn collect_image_inventory(
+    dism: &DismClient,
+    wim_file: &Path,
+    source_image: &WindowsImageInfo,
+    exported_image: &WindowsImageInfo,
+    workspace: &Path,
+) -> Result<ImageInventory, IsoBuilderError> {
+    let mount_directory = workspace.join(format!("inventory-mount-{}", exported_image.index));
+    let mut mounted = MountedWim::mount(
+        dism,
+        wim_file,
+        exported_image.index,
+        mount_directory,
+    )?;
+
+    let inventory = dism.read_image_inventory(
+        mounted.path(),
+        source_image.index,
+        exported_image.index,
+        exported_image.name.clone(),
+    );
+    let dismount_result = mounted.dismount();
+    let inventory = inventory?;
+    dismount_result?;
+    Ok(inventory)
+}
+
+fn write_image_inventory(
+    workspace: &Path,
+    inventory: &[ImageInventory],
+) -> Result<PathBuf, IsoBuilderError> {
+    let contents = toml::to_string_pretty(inventory)
+        .map_err(|error| IsoBuilderError::InventorySerialization(error.to_string()))?;
+    let inventory_path = workspace.join("image-inventory.toml");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&inventory_path)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    Ok(inventory_path)
 }
 
 fn export_image_arguments(
