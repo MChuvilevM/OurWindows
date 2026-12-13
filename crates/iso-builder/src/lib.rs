@@ -5,6 +5,7 @@
 //! oscdimg из Windows ADK.
 
 mod dism;
+mod inventory;
 #[cfg(windows)]
 mod windows_impl;
 #[cfg(not(windows))]
@@ -36,6 +37,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use ourwindows_core::modules::{ModuleStatus, OurWindowsModule};
+use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstallImageKind {
@@ -93,6 +95,7 @@ pub enum BuildStage {
     CheckingSpace,
     CopyingMedia,
     ExportingImages,
+    Inventory,
     CreatingIso,
     Verifying,
     Hashing,
@@ -107,11 +110,61 @@ pub struct BuildProgress {
     pub total: Option<u64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ProvisionedAppxInventory {
+    pub display_name: String,
+    pub package_name: Option<String>,
+    pub version: Option<String>,
+    pub architecture: Option<String>,
+    pub publisher_id: Option<String>,
+    pub resource_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OptionalFeatureInventory {
+    pub name: String,
+    pub state: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WindowsDriverInventory {
+    pub published_name: String,
+    pub original_file_name: Option<String>,
+    pub inbox: Option<String>,
+    pub class_name: Option<String>,
+    pub provider_name: Option<String>,
+    pub date: Option<String>,
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ServicingPackageInventory {
+    pub identity: String,
+    pub state: Option<String>,
+    pub release_type: Option<String>,
+    pub install_time: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ImageInventory {
+    /// Индекс редакции в исходном install.wim/install.esd.
+    pub source_index: u32,
+    /// Индекс этой редакции в созданном install.wim.
+    pub exported_index: u32,
+    pub image_name: String,
+    pub provisioned_appx_packages: Vec<ProvisionedAppxInventory>,
+    pub optional_features: Vec<OptionalFeatureInventory>,
+    pub driver_packages: Vec<WindowsDriverInventory>,
+    pub servicing_packages: Vec<ServicingPackageInventory>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IsoBuildReport {
     pub output_iso: PathBuf,
     pub workspace_directory: PathBuf,
     pub exported_images: Vec<WindowsImageInfo>,
+    pub inventories: Vec<ImageInventory>,
+    pub inventory_path: PathBuf,
     pub output_size_bytes: u64,
     pub manifest_path: PathBuf,
     pub source_sha256: String,
@@ -186,6 +239,8 @@ pub enum IsoBuilderError {
     ImageInfoParse(String),
     #[error("не удалось сформировать манифест сборки: {0}")]
     ManifestSerialization(String),
+    #[error("не удалось сериализовать инвентаризацию образа: {0}")]
+    InventorySerialization(String),
     #[error("не удалось вычислить SHA-256 для файла: {0}")]
     HashCalculationFailed(PathBuf),
     #[error("итоговый ISO не прошёл проверку: {0}")]
@@ -252,6 +307,7 @@ mod tests {
             BuildStage::CheckingSpace,
             BuildStage::CopyingMedia,
             BuildStage::ExportingImages,
+            BuildStage::Inventory,
             BuildStage::CreatingIso,
             BuildStage::Verifying,
             BuildStage::Hashing,
