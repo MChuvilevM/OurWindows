@@ -544,6 +544,325 @@ impl OurWindowsApp {
         }
     }
 
+    fn show_iso_builder(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Создание установочного ISO");
+        ui.label("Исходный ISO не изменяется. Рабочая копия создаётся отдельно, а выбранные редакции экспортируются в новый install.wim.");
+        ui.add_space(12.0);
+
+        ui.label("Исходный ISO Windows");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.iso_source_path)
+                .hint_text(r"C:\ISO\Windows.iso")
+                .desired_width(f32::INFINITY),
+        );
+
+        ui.label("Рабочая папка (должна быть пустой)");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.iso_workspace_path)
+                .hint_text(r"D:\OurWindowsWork")
+                .desired_width(f32::INFINITY),
+        );
+
+        ui.label("Путь итогового ISO");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.iso_output_path)
+                .hint_text(r"D:\OurWindows-Custom.iso")
+                .desired_width(f32::INFINITY),
+        );
+
+        ui.label("oscdimg.exe (Windows ADK, можно оставить пустым для автопоиска)");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.iso_oscdimg_path)
+                .hint_text("Автоматический поиск в Windows ADK")
+                .desired_width(f32::INFINITY),
+        );
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !self.iso_worker_running && !self.iso_source_path.trim().is_empty(),
+                    egui::Button::new("Проверить ISO"),
+                )
+                .clicked()
+            {
+                self.start_iso_inspection();
+            }
+
+            if self.iso_worker_running {
+                ui.spinner();
+                ui.label("Идёт операция. Не закрывайте приложение и не удаляйте рабочую папку.");
+            }
+        });
+
+        if let Some(inspection) = self.iso_inspection.clone() {
+            let selected_source_matches = PathBuf::from(self.iso_source_path.trim())
+                .canonicalize()
+                .is_ok_and(|selected| selected == inspection.source_iso);
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.heading("Содержимое исходного образа");
+            ui.label(format!(
+                "Установочный файл: install.{}",
+                inspection.install_image_kind.extension()
+            ));
+            ui.label(format!("Найдено редакций: {}", inspection.images.len()));
+            ui.label(format!(
+                "Загрузка: BIOS {} | UEFI {}",
+                yes_no(inspection.has_bios_boot),
+                yes_no(inspection.has_uefi_boot)
+            ));
+            if let Some(label) = &inspection.volume_label {
+                ui.label(format!("Метка тома: {label}"));
+            }
+
+            ui.add_space(8.0);
+            ui.strong("Выберите редакции для итогового ISO");
+            for image in &inspection.images {
+                let mut selected = self.iso_selected_image_indices.contains(&image.index);
+                let mut label = format!("{}  [индекс {}]", image.name, image.index);
+                if let Some(architecture) = &image.architecture {
+                    label.push_str(&format!(" | {architecture}"));
+                }
+                if let Some(version) = &image.version {
+                    label.push_str(&format!(" | {version}"));
+                }
+                if let Some(size) = image.size_bytes {
+                    label.push_str(&format!(" | {}", format_size(size)));
+                }
+
+                if ui.checkbox(&mut selected, label).changed() {
+                    if selected {
+                        self.iso_selected_image_indices.push(image.index);
+                    } else {
+                        self.iso_selected_image_indices
+                            .retain(|index| *index != image.index);
+                    }
+                }
+                if let Some(description) = &image.description
+                    && description != &image.name
+                {
+                    ui.small(format!("    {description}"));
+                }
+            }
+
+            if !selected_source_matches {
+                ui.colored_label(
+                    egui::Color32::LIGHT_RED,
+                    "Путь исходного ISO изменился. Проверьте новый файл повторно.",
+                );
+            }
+
+            let build_ready = !self.iso_worker_running
+                && selected_source_matches
+                && !self.iso_selected_image_indices.is_empty()
+                && !self.iso_workspace_path.trim().is_empty()
+                && !self.iso_output_path.trim().is_empty();
+
+            ui.add_space(10.0);
+            if ui
+                .add_enabled(build_ready, egui::Button::new("Собрать ISO"))
+                .clicked()
+            {
+                self.start_iso_build();
+            }
+        }
+
+        if let Some(progress) = &self.iso_progress {
+            ui.add_space(12.0);
+            ui.separator();
+            ui.strong(&progress.message);
+            if let (Some(completed), Some(total)) = (progress.completed, progress.total)
+                && total > 0
+            {
+                let fraction = (completed as f32 / total as f32).clamp(0.0, 1.0);
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .text(format!(
+                            "{} / {} ({:.1}%)",
+                            format_size(completed),
+                            format_size(total),
+                            fraction * 100.0
+                        )),
+                );
+            }
+        }
+
+        if let Some(message) = &self.iso_status_message {
+            ui.add_space(8.0);
+            ui.label(message);
+        }
+
+        if let Some(report) = &self.iso_build_report {
+            ui.add_space(8.0);
+            ui.group(|ui| {
+                ui.strong("ISO создан и прошёл проверку");
+                ui.label(format!("Файл: {}", report.output_iso.display()));
+                ui.label(format!("Размер: {}", format_size(report.output_size_bytes)));
+                ui.label(format!(
+                    "Рабочие файлы сохранены: {}",
+                    report.workspace_directory.display()
+                ));
+                ui.label(format!(
+                    "Редакций в install.wim: {}",
+                    report.exported_images.len()
+                ));
+            });
+        }
+
+        ui.add_space(16.0);
+        ui.separator();
+        ui.small("Требуется Windows и DISM. Для создания загрузочного ISO нужен oscdimg.exe из Windows ADK (Deployment Tools). На диске должно быть достаточно места для копии установочных файлов, нового WIM и итогового ISO.");
+        ui.small("На этом этапе создаётся чистый ISO с выбранными редакциями. Удаление приложений и компонентов будет отдельным шагом с явным списком действий.");
+    }
+
+    fn start_iso_inspection(&mut self) {
+        if self.iso_worker_running {
+            return;
+        }
+
+        let source_iso = PathBuf::from(self.iso_source_path.trim());
+        let (sender, receiver) = mpsc::channel();
+        self.iso_worker_rx = Some(receiver);
+        self.iso_worker_running = true;
+        self.iso_inspection = None;
+        self.iso_selected_image_indices.clear();
+        self.iso_progress = None;
+        self.iso_build_report = None;
+        self.iso_status_message = Some("Проверка ISO и чтение списка редакций через DISM...".to_owned());
+
+        thread::spawn(move || {
+            let result = inspect_iso(&source_iso).map_err(|error| error.to_string());
+            let _ = sender.send(IsoWorkerMessage::Inspected(result));
+        });
+    }
+
+    fn start_iso_build(&mut self) {
+        if self.iso_worker_running {
+            return;
+        }
+
+        let Some(inspection) = self.iso_inspection.as_ref() else {
+            return;
+        };
+
+        let plan = IsoBuildPlan {
+            source_iso: inspection.source_iso.clone(),
+            selected_image_indices: self.iso_selected_image_indices.clone(),
+            workspace_directory: PathBuf::from(self.iso_workspace_path.trim()),
+            output_iso: PathBuf::from(self.iso_output_path.trim()),
+            oscdimg_path: if self.iso_oscdimg_path.trim().is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(self.iso_oscdimg_path.trim()))
+            },
+        };
+
+        let (sender, receiver) = mpsc::channel();
+        let progress_sender = sender.clone();
+        self.iso_worker_rx = Some(receiver);
+        self.iso_worker_running = true;
+        self.iso_progress = None;
+        self.iso_build_report = None;
+        self.iso_status_message = Some("Подготовка рабочей папки и экспорт выбранных редакций...".to_owned());
+
+        thread::spawn(move || {
+            let mut last_bytes = 0u64;
+            let mut last_update = Instant::now();
+            let mut last_stage = None;
+
+            let result = build_iso(&plan, |progress| {
+                let should_send = if progress.stage == BuildStage::CopyingMedia {
+                    let current = progress.completed.unwrap_or_default();
+                    let finished = progress.completed == progress.total;
+                    progress.stage != last_stage
+                        || current.saturating_sub(last_bytes) >= 64 * 1024 * 1024
+                        || last_update.elapsed() >= std::time::Duration::from_secs(1)
+                        || finished
+                } else {
+                    true
+                };
+
+                if should_send {
+                    last_stage = Some(progress.stage);
+                    last_bytes = progress.completed.unwrap_or(last_bytes);
+                    last_update = Instant::now();
+                    let _ = progress_sender.send(IsoWorkerMessage::Progress(progress));
+                }
+            })
+            .map_err(|error| error.to_string());
+
+            let _ = sender.send(IsoWorkerMessage::Built(result));
+        });
+    }
+
+    fn poll_iso_worker(&mut self) {
+        let mut messages = Vec::new();
+        let mut disconnected = false;
+
+        if let Some(receiver) = self.iso_worker_rx.as_ref() {
+            loop {
+                match receiver.try_recv() {
+                    Ok(message) => messages.push(message),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        for message in messages {
+            match message {
+                IsoWorkerMessage::Inspected(Ok(inspection)) => {
+                    self.iso_selected_image_indices = inspection
+                        .images
+                        .first()
+                        .map(|image| vec![image.index])
+                        .unwrap_or_default();
+                    self.iso_status_message = Some(format!(
+                        "ISO прочитан. Найдено редакций: {}. Выберите нужные перед сборкой.",
+                        inspection.images.len()
+                    ));
+                    self.iso_inspection = Some(inspection);
+                    self.iso_worker_running = false;
+                }
+                IsoWorkerMessage::Inspected(Err(error)) => {
+                    self.iso_status_message = Some(format!("Не удалось прочитать ISO: {error}"));
+                    self.iso_inspection = None;
+                    self.iso_worker_running = false;
+                }
+                IsoWorkerMessage::Progress(progress) => {
+                    self.iso_progress = Some(progress);
+                }
+                IsoWorkerMessage::Built(Ok(report)) => {
+                    self.iso_status_message = Some("Сборка завершена.".to_owned());
+                    self.iso_progress = None;
+                    self.iso_build_report = Some(report);
+                    self.iso_worker_running = false;
+                }
+                IsoWorkerMessage::Built(Err(error)) => {
+                    self.iso_status_message = Some(format!("Сборка не завершена: {error}"));
+                    self.iso_progress = None;
+                    self.iso_build_report = None;
+                    self.iso_worker_running = false;
+                }
+            }
+        }
+
+        if disconnected && self.iso_worker_running {
+            self.iso_status_message =
+                Some("Фоновая операция завершилась без итогового сообщения.".to_owned());
+            self.iso_worker_running = false;
+        }
+
+        if !self.iso_worker_running {
+            self.iso_worker_rx = None;
+        }
+    }
+
     fn show_settings(&mut self, ui: &mut egui::Ui) {
         ui.heading("Настройки приложения");
         ui.label("Параметры сохраняются в конфигурационный файл пользователя.");
