@@ -64,8 +64,7 @@ pub(crate) fn parse_image_inventory(
         .into_iter()
         .filter_map(|record| {
             let package_name = field(&record, "packagename");
-            let display_name = field(&record, "displayname")
-                .or_else(|| package_name.clone())?;
+            let display_name = field(&record, "displayname").or_else(|| package_name.clone())?;
 
             Some(ProvisionedAppxInventory {
                 display_name,
@@ -184,22 +183,44 @@ State : Staged
 Release Type : Language Pack
 "#;
 
-        let inventory = parse_image_inventory(5, 1, "Windows 11 Pro".to_owned(), appx, features, drivers, packages);
+        let inventory = parse_image_inventory(
+            5,
+            1,
+            "Windows 11 Pro".to_owned(),
+            appx,
+            features,
+            drivers,
+            packages,
+        );
 
         assert_eq!(inventory.source_index, 5);
         assert_eq!(inventory.exported_index, 1);
         assert_eq!(inventory.image_name, "Windows 11 Pro");
         assert_eq!(inventory.provisioned_appx_packages.len(), 2);
-        assert_eq!(inventory.provisioned_appx_packages[0].display_name, "Microsoft.WindowsCalculator");
-        assert_eq!(inventory.provisioned_appx_packages[0].architecture.as_deref(), Some("neutral"));
+        assert_eq!(
+            inventory.provisioned_appx_packages[0].display_name,
+            "Microsoft.WindowsCalculator"
+        );
+        assert_eq!(
+            inventory.provisioned_appx_packages[0]
+                .architecture
+                .as_deref(),
+            Some("neutral")
+        );
         assert_eq!(inventory.optional_features.len(), 2);
         assert_eq!(inventory.optional_features[0].name, "NetFx3");
-        assert_eq!(inventory.optional_features[0].state.as_deref(), Some("Disabled"));
+        assert_eq!(
+            inventory.optional_features[0].state.as_deref(),
+            Some("Disabled")
+        );
         assert_eq!(inventory.driver_packages.len(), 2);
         assert_eq!(inventory.driver_packages[0].published_name, "oem0.inf");
         assert_eq!(inventory.driver_packages[0].inbox.as_deref(), Some("No"));
         assert_eq!(inventory.servicing_packages.len(), 2);
-        assert_eq!(inventory.servicing_packages[1].state.as_deref(), Some("Staged"));
+        assert_eq!(
+            inventory.servicing_packages[1].state.as_deref(),
+            Some("Staged")
+        );
     }
 
     #[test]
