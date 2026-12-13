@@ -570,9 +570,13 @@ fn select_images<'a>(
         .collect()
 }
 
-fn directory_size(root: &Path, excluded_relative: &Path) -> Result<u64, IsoBuilderError> {
+fn directory_size(
+    root: &Path,
+    current: &Path,
+    excluded_relative: &Path,
+) -> Result<u64, IsoBuilderError> {
     let mut total = 0u64;
-    for entry in fs::read_dir(root)? {
+    for entry in fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
         let relative = path.strip_prefix(root).unwrap_or(&path);
@@ -588,14 +592,13 @@ fn directory_size(root: &Path, excluded_relative: &Path) -> Result<u64, IsoBuild
             )));
         }
         if file_type.is_dir() {
-            total = total.saturating_add(directory_size(&path, excluded_relative)?);
+            total = total.saturating_add(directory_size(root, &path, excluded_relative)?);
         } else if file_type.is_file() {
             total = total.saturating_add(entry.metadata()?.len());
         }
     }
     Ok(total)
 }
-
 fn copy_media_tree<F>(
     source: &Path,
     destination: &Path,
