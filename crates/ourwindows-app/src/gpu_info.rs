@@ -10,7 +10,10 @@ pub fn enumerate_adapters() -> Vec<GpuAdapterSnapshot> {
 }
 
 fn decode_wide_string(value: &[u16]) -> String {
-    let end = value.iter().position(|unit| *unit == 0).unwrap_or(value.len());
+    let end = value
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(value.len());
     String::from_utf16_lossy(&value[..end]).trim().to_owned()
 }
 
@@ -29,6 +32,7 @@ mod platform {
     const DISPLAY_DEVICE_PRIMARY_DEVICE: u32 = 0x0000_0004;
 
     #[repr(C)]
+    #[allow(dead_code)]
     struct DisplayDeviceW {
         cb: u32,
         device_name: [u16; 32],
@@ -65,9 +69,7 @@ mod platform {
 
             // SAFETY: device points to a correctly sized DISPLAY_DEVICEW
             // structure and remains valid for the duration of the call.
-            let found = unsafe {
-                EnumDisplayDevicesW(ptr::null(), index, &mut device, 0)
-            };
+            let found = unsafe { EnumDisplayDevicesW(ptr::null(), index, &mut device, 0) };
             if found == 0 {
                 break;
             }
@@ -84,8 +86,7 @@ mod platform {
             adapters.push(GpuAdapterSnapshot {
                 name,
                 is_primary: device.state_flags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0,
-                is_attached_to_desktop: device.state_flags
-                    & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+                is_attached_to_desktop: device.state_flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
                     != 0,
             });
         }
