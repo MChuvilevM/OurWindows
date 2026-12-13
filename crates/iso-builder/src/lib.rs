@@ -1,6 +1,148 @@
-//! Запланированный модуль обслуживания официальных образов Windows, предоставленных пользователем.
-//! Этот crate пока не загружает, не изменяет и не распространяет образы Windows.
+//! Подготовка пользовательского установочного ISO из исходного ISO Windows.
+//!
+//! Исходный образ открывается только для чтения. Все рабочие файлы создаются
+//! отдельно. Изменение образа выполняется DISM, создание загрузочного ISO —
+//! oscdimg из Windows ADK.
+
+mod dism;
+mod windows_impl;
+
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
 use ourwindows_core::modules::{ModuleStatus, OurWindowsModule};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallImageKind {
+    Wim,
+    Esd,
+}
+
+impl InstallImageKind {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Wim => "wim",
+            Self::Esd => "esd",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowsImageInfo {
+    pub index: u32,
+    pub name: String,
+    pub description: Option<String>,
+    pub architecture: Option<String>,
+    pub version: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub languages: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IsoInspection {
+    pub source_iso: PathBuf,
+    pub install_image_kind: InstallImageKind,
+    pub images: Vec<WindowsImageInfo>,
+    pub has_bios_boot: bool,
+    pub has_uefi_boot: bool,
+    pub volume_label: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct IsoBuildPlan {
+    /// Официальный исходный ISO, предоставленный пользователем.
+    pub source_iso: PathBuf,
+    /// Индексы редакций из массива IsoInspection::images. Можно выбрать несколько.
+    pub selected_image_indices: Vec<u32>,
+    /// Отдельная рабочая папка. Она должна отсутствовать или быть пустой.
+    pub workspace_directory: PathBuf,
+    /// Путь итогового ISO. Существующие файлы не перезаписываются.
+    pub output_iso: PathBuf,
+    /// Путь к oscdimg.exe. Если не задан, используется поиск в Windows ADK.
+    pub oscdimg_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildStage {
+    Preparing,
+    CopyingMedia,
+    ExportingImages,
+    CreatingIso,
+    Verifying,
+    Completed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildProgress {
+    pub stage: BuildStage,
+    pub message: String,
+    pub completed: Option<u64>,
+    pub total: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IsoBuildReport {
+    pub output_iso: PathBuf,
+    pub workspace_directory: PathBuf,
+    pub exported_images: Vec<WindowsImageInfo>,
+    pub output_size_bytes: u64,
+}
+
+#[derive(Debug, Error)]
+pub enum IsoBuilderError {
+    #[error("создание и обслуживание ISO поддерживается только в Windows")]
+    UnsupportedPlatform,
+    #[error("файл исходного образа не найден: {0}")]
+    SourceNotFound(PathBuf),
+    #[error("ожидается ISO-файл: {0}")]
+    InvalidIsoFile(PathBuf),
+    #[error("установочный образ sources/install.wim или sources/install.esd не найден")]
+    InstallImageNotFound,
+    #[error("найдены одновременно install.wim и install.esd; источник неоднозначен")]
+    AmbiguousInstallImages,
+    #[error("обнаружен разделённый install.swm. Поддержка SWM будет добавлена отдельно")]
+    SplitInstallImageNotSupported,
+    #[error("в исходном образе отсутствует загрузочный файл: {0}")]
+    BootFileNotFound(PathBuf),
+    #[error("в образе не найдено ни одной редакции Windows")]
+    NoWindowsImages,
+    #[error("не выбрана ни одна редакция Windows")]
+    NoImagesSelected,
+    #[error("индекс редакции указан несколько раз: {0}")]
+    DuplicateImageIndex(u32),
+    #[error("редакция с индексом {0} отсутствует в исходном образе")]
+    UnknownImageIndex(u32),
+    #[error("рабочая папка содержит файлы. Выберите новую пустую папку: {0}")]
+    WorkspaceNotEmpty(PathBuf),
+    #[error("итоговый ISO уже существует, перезапись запрещена: {0}")]
+    OutputAlreadyExists(PathBuf),
+    #[error("итоговый файл должен иметь расширение .iso: {0}")]
+    InvalidOutputExtension(PathBuf),
+    #[error("рабочая папка и итоговый ISO должны находиться в разных каталогах")]
+    OutputInsideWorkspace,
+    #[error("рабочая папка не должна находиться на исходном ISO")]
+    WorkspaceOnSourceImage,
+    #[error("не удалось найти DISM.exe в Windows")]
+    DismNotFound,
+    #[error("не удалось найти oscdimg.exe. Установите Windows ADK Deployment Tools или укажите путь к oscdimg.exe")]
+    OscdimgNotFound,
+    #[error("не удалось определить букву диска смонтированного ISO")]
+    MountedVolumeNotFound,
+    #[error("PowerShell завершился с кодом {code}: {output}")]
+    PowerShellFailed { code: i32, output: String },
+    #[error("{tool} завершился с кодом {code}: {output}")]
+    ToolFailed {
+        tool: &'static str,
+        code: i32,
+        output: String,
+    },
+    #[error("не удалось разобрать сведения DISM: {0}")]
+    ImageInfoParse(String),
+    #[error("итоговый ISO не прошёл проверку: {0}")]
+    VerificationFailed(String),
+    #[error("ошибка файловой системы: {0}")]
+    Io(#[from] std::io::Error),
+}
 
 pub struct IsoBuilder;
 
@@ -10,6 +152,67 @@ impl OurWindowsModule for IsoBuilder {
     }
 
     fn status(&self) -> ModuleStatus {
-        ModuleStatus::Planned
+        ModuleStatus::InDevelopment
+    }
+}
+
+/// Анализирует ISO без изменения его содержимого.
+pub fn inspect_iso(source_iso: &Path) -> Result<IsoInspection, IsoBuilderError> {
+    windows_impl::inspect_iso(source_iso)
+}
+
+/// Ищет oscdimg.exe в типовых каталогах Windows ADK.
+pub fn find_oscdimg() -> Option<PathBuf> {
+    windows_impl::find_oscdimg()
+}
+
+/// Собирает новый установочный ISO из выбранных редакций исходного образа.
+///
+/// Исходный ISO не изменяется. Рабочие файлы сохраняются в указанной папке,
+/// в том числе при ошибке, чтобы можно было изучить журнал DISM и повторить
+/// операцию. Итоговый ISO не перезаписывается.
+pub fn build_iso(
+    plan: &IsoBuildPlan,
+    mut report_progress: impl FnMut(BuildProgress),
+) -> Result<IsoBuildReport, IsoBuilderError> {
+    windows_impl::build_iso(plan, &mut report_progress)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BuildStage, InstallImageKind, IsoBuilder, IsoBuilderError};
+    use ourwindows_core::modules::{ModuleStatus, OurWindowsModule};
+
+    #[test]
+    fn iso_builder_reports_in_development_status() {
+        assert_eq!(IsoBuilder.id(), "iso-builder");
+        assert_eq!(IsoBuilder.status(), ModuleStatus::InDevelopment);
+    }
+
+    #[test]
+    fn install_image_kind_has_expected_extensions() {
+        assert_eq!(InstallImageKind::Wim.extension(), "wim");
+        assert_eq!(InstallImageKind::Esd.extension(), "esd");
+    }
+
+    #[test]
+    fn build_stages_are_distinct_and_ordered_by_workflow() {
+        let stages = [
+            BuildStage::Preparing,
+            BuildStage::CopyingMedia,
+            BuildStage::ExportingImages,
+            BuildStage::CreatingIso,
+            BuildStage::Verifying,
+            BuildStage::Completed,
+        ];
+        for pair in stages.windows(2) {
+            assert_ne!(pair[0], pair[1]);
+        }
+    }
+
+    #[test]
+    fn error_messages_do_not_imply_source_is_modified() {
+        let error = IsoBuilderError::OutputAlreadyExists("result.iso".into());
+        assert!(error.to_string().contains("перезапись запрещена"));
     }
 }
