@@ -752,6 +752,9 @@ impl OurWindowsApp {
                     "Редакций в install.wim: {}",
                     report.exported_images.len()
                 ));
+                ui.label(format!("Манифест: {}", report.manifest_path.display()));
+                ui.small(format!("SHA-256 исходника: {}", report.source_sha256));
+                ui.small(format!("SHA-256 результата: {}", report.output_sha256));
             });
         }
 
