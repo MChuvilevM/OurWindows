@@ -731,7 +731,7 @@ where
     let copied_bytes = copy_media_tree(
         &mounted.root,
         &media_directory,
-        excluded_relative,
+        &excluded_relative,
         media_bytes,
         report_progress,
     )?;
@@ -853,7 +853,7 @@ where
     let mut output_mount = MountedIso::mount(temporary_output.path())?;
     let (output_inspection, output_wim) = inspect_mounted_iso(&output_mount, &dism)?;
     ensure_image_catalog_matches(&selected_images, &output_inspection.images, "итоговом ISO")?;
-    if !output_wim.is_file() {
+    if !output_wim.primary_file.is_file() {
         return Err(IsoBuilderError::VerificationFailed(
             "в итоговом ISO отсутствует sources/install.wim".to_owned(),
         ));
