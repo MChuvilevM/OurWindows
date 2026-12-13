@@ -42,10 +42,10 @@ impl SystemMonitor {
     pub fn collect_snapshot(&mut self) -> SystemSnapshot {
         // Первый System::new_all уже получил начальные данные. Следующие
         // обновления используют тот же экземпляр для корректного расчёта CPU.
-        if self.has_collected_snapshot {
-            if let Some(system) = self.system.as_mut() {
-                let _ = system.refresh_all();
-            }
+        if self.has_collected_snapshot
+            && let Some(system) = self.system.as_mut()
+        {
+            system.refresh_all();
         }
         self.has_collected_snapshot = true;
 
@@ -128,7 +128,7 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::format_bytes;
+    use super::{SystemMonitor, format_bytes};
 
     #[test]
     fn formats_zero_bytes() {
@@ -158,5 +158,19 @@ mod tests {
     #[test]
     fn caps_at_supported_unit_for_large_values() {
         assert!(format_bytes(u64::MAX).ends_with(" ТиБ"));
+    }
+
+    #[test]
+    fn consecutive_snapshots_keep_resource_metrics_in_valid_ranges() {
+        let mut monitor = SystemMonitor::new();
+
+        for _ in 0..2 {
+            let snapshot = monitor.collect_snapshot();
+
+            assert!((0.0..=100.0).contains(&snapshot.cpu_usage));
+            assert!((0.0..=1.0).contains(&snapshot.memory_usage));
+            assert!(snapshot.cpu_usage.is_finite());
+            assert!(snapshot.memory_usage.is_finite());
+        }
     }
 }
