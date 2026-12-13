@@ -82,7 +82,7 @@ jobs:
           }
 
       - name: Сохранить файлы сборки как артефакт
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: OurWindows-Сборка-Windows-x64
           path: dist/
@@ -90,7 +90,7 @@ jobs:
 
       - name: Опубликовать GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: OurWindows-*-windows-x64.zip
           generate_release_notes: true
