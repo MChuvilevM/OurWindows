@@ -412,24 +412,52 @@ where
         return Err(IsoBuilderError::OutputInsideWorkspace);
     }
 
-    let media_directory = workspace.join("media");
-    fs::create_dir(&media_directory)?;
     let excluded_relative = source_install_image
         .strip_prefix(&mounted.root)
         .map_err(|_| IsoBuilderError::WorkspaceOnSourceImage)?;
+    let media_bytes = directory_size(&mounted.root, &mounted.root, excluded_relative)?;
+    let install_image_bytes = fs::metadata(&source_install_image)?.len();
+
+    report_progress(BuildProgress {
+        stage: BuildStage::CheckingSpace,
+        message: "Оценка свободного места на дисках".to_owned(),
+        completed: None,
+        total: None,
+    });
+    let estimate = ensure_disk_space(
+        &workspace,
+        &output_parent,
+        media_bytes,
+        install_image_bytes,
+        inspection.install_image_kind,
+    )?;
+    report_progress(BuildProgress {
+        stage: BuildStage::CheckingSpace,
+        message: format!(
+            "Свободного места достаточно. Оценка: {} для рабочей папки и {} для итогового ISO.",
+            format_bytes(estimate.workspace_bytes),
+            format_bytes(estimate.output_bytes)
+        ),
+        completed: None,
+        total: None,
+    });
+
+    let media_directory = workspace.join("media");
+    fs::create_dir(&media_directory)?;
 
     report_progress(BuildProgress {
         stage: BuildStage::CopyingMedia,
         message: "Копирование установочных файлов. Исходный ISO открыт только для чтения."
             .to_owned(),
         completed: Some(0),
-        total: None,
+        total: Some(media_bytes),
     });
 
     let copied_bytes = copy_media_tree(
         &mounted.root,
         &media_directory,
         excluded_relative,
+        media_bytes,
         report_progress,
     )?;
 
@@ -783,22 +811,216 @@ fn directory_size(
     }
     Ok(total)
 }
+const MIB: u64 = 1024 * 1024;
+const GIB: u64 = 1024 * MIB;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SpaceEstimate {
+    workspace_bytes: u64,
+    output_bytes: u64,
+}
+
+fn estimate_space_requirements(
+    media_bytes: u64,
+    install_image_bytes: u64,
+    kind: InstallImageKind,
+) -> SpaceEstimate {
+    // ESD обычно сильнее сжат, поэтому закладываем больший запас при
+    // преобразовании в WIM. Для WIM также используем запас на реэкспорт.
+    let export_multiplier = match kind {
+        InstallImageKind::Wim => 2,
+        InstallImageKind::Esd => 3,
+    };
+    let estimated_wim_bytes = install_image_bytes.saturating_mul(export_multiplier);
+
+    SpaceEstimate {
+        workspace_bytes: media_bytes
+            .saturating_add(estimated_wim_bytes)
+            .saturating_add(GIB / 2),
+        output_bytes: media_bytes
+            .saturating_add(estimated_wim_bytes)
+            .saturating_add(GIB / 4),
+    }
+}
+
+#[derive(Debug)]
+struct VolumeSpace {
+    root: PathBuf,
+    available_bytes: u64,
+}
+
+fn query_volume_space(path: &Path) -> Result<VolumeSpace, IsoBuilderError> {
+    use windows::{Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumePathNameW}, core::PCWSTR};
+
+    let path_wide = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let mut volume_buffer = vec![0u16; 32_768];
+
+    // SAFETY: path_wide is null-terminated UTF-16 and volume_buffer provides
+    // writable storage for the volume root returned by Windows.
+    let volume_result = unsafe {
+        GetVolumePathNameW(PCWSTR(path_wide.as_ptr()), &mut volume_buffer)
+    };
+    if let Err(error) = volume_result {
+        return Err(IsoBuilderError::DiskSpaceQueryFailed {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        });
+    }
+
+    let volume_length = volume_buffer
+        .iter()
+        .position(|character| *character == 0)
+        .unwrap_or(volume_buffer.len());
+    let volume_root = PathBuf::from(OsString::from_wide(&volume_buffer[..volume_length]));
+    if volume_root.as_os_str().is_empty() {
+        return Err(IsoBuilderError::DiskSpaceQueryFailed {
+            path: path.to_path_buf(),
+            message: "Windows вернула пустой путь тома".to_owned(),
+        });
+    }
+
+    let root_wide = volume_root
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let mut available_bytes = 0u64;
+
+    // SAFETY: root_wide is a null-terminated volume path. The output pointer
+    // references a valid u64 for the duration of the call.
+    let space_result = unsafe {
+        GetDiskFreeSpaceExW(
+            PCWSTR(root_wide.as_ptr()),
+            Some(&mut available_bytes),
+            None,
+            None,
+        )
+    };
+    if let Err(error) = space_result {
+        return Err(IsoBuilderError::DiskSpaceQueryFailed {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        });
+    }
+
+    Ok(VolumeSpace {
+        root: volume_root,
+        available_bytes,
+    })
+}
+
+fn same_volume(left: &Path, right: &Path) -> bool {
+    left.to_string_lossy()
+        .eq_ignore_ascii_case(&right.to_string_lossy())
+}
+
+fn ensure_disk_space(
+    workspace: &Path,
+    output_parent: &Path,
+    media_bytes: u64,
+    install_image_bytes: u64,
+    kind: InstallImageKind,
+) -> Result<SpaceEstimate, IsoBuilderError> {
+    let estimate = estimate_space_requirements(media_bytes, install_image_bytes, kind);
+    let workspace_space = query_volume_space(workspace)?;
+    let output_space = query_volume_space(output_parent)?;
+
+    if same_volume(&workspace_space.root, &output_space.root) {
+        let required = estimate
+            .workspace_bytes
+            .saturating_add(estimate.output_bytes);
+        if workspace_space.available_bytes < required {
+            return Err(IsoBuilderError::InsufficientDiskSpace {
+                volume: workspace_space.root,
+                required_bytes: required,
+                available_bytes: workspace_space.available_bytes,
+            });
+        }
+    } else {
+        if workspace_space.available_bytes < estimate.workspace_bytes {
+            return Err(IsoBuilderError::InsufficientDiskSpace {
+                volume: workspace_space.root,
+                required_bytes: estimate.workspace_bytes,
+                available_bytes: workspace_space.available_bytes,
+            });
+        }
+        if output_space.available_bytes < estimate.output_bytes {
+            return Err(IsoBuilderError::InsufficientDiskSpace {
+                volume: output_space.root,
+                required_bytes: estimate.output_bytes,
+                available_bytes: output_space.available_bytes,
+            });
+        }
+    }
+
+    Ok(estimate)
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= GIB {
+        format!("{:.2} ГиБ", bytes as f64 / GIB as f64)
+    } else {
+        format!("{:.0} МиБ", bytes as f64 / MIB as f64)
+    }
+}
+
+#[cfg(test)]
+mod disk_space_tests {
+    use super::{estimate_space_requirements, same_volume};
+    use crate::InstallImageKind;
+    use std::path::Path;
+
+    #[test]
+    fn estimates_workspace_and_output_separately() {
+        let estimate = estimate_space_requirements(
+            4 * 1024 * 1024 * 1024,
+            5 * 1024 * 1024 * 1024,
+            InstallImageKind::Wim,
+        );
+
+        assert!(estimate.workspace_bytes > 4 * 1024 * 1024 * 1024);
+        assert!(estimate.output_bytes > 4 * 1024 * 1024 * 1024);
+        assert!(estimate.workspace_bytes > estimate.output_bytes);
+    }
+
+    #[test]
+    fn esd_export_reserves_more_space_than_wim_export() {
+        let wim = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim);
+        let esd = estimate_space_requirements(1_000, 1_000, InstallImageKind::Esd);
+
+        assert!(esd.workspace_bytes > wim.workspace_bytes);
+        assert!(esd.output_bytes > wim.output_bytes);
+    }
+
+    #[test]
+    fn space_estimation_saturates_instead_of_overflowing() {
+        let estimate = estimate_space_requirements(u64::MAX, u64::MAX, InstallImageKind::Esd);
+
+        assert_eq!(estimate.workspace_bytes, u64::MAX);
+        assert_eq!(estimate.output_bytes, u64::MAX);
+    }
+
+    #[test]
+    fn volume_comparison_is_case_insensitive() {
+        assert!(same_volume(Path::new("C:\\"), Path::new("c:\\")));
+        assert!(!same_volume(Path::new("C:\\"), Path::new("D:\\")));
+    }
+}
+
 fn copy_media_tree<F>(
     source: &Path,
     destination: &Path,
     excluded_relative: &Path,
+    total: u64,
     report_progress: &mut F,
 ) -> Result<u64, IsoBuilderError>
 where
     F: FnMut(BuildProgress),
 {
-    let total = directory_size(source, source, excluded_relative)?;
-    report_progress(BuildProgress {
-        stage: BuildStage::CopyingMedia,
-        message: "Копирование установочных файлов".to_owned(),
-        completed: Some(0),
-        total: Some(total),
-    });
     let mut copied = 0u64;
     copy_directory_entries(
         source,
