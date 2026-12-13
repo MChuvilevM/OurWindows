@@ -21,63 +21,96 @@ pub struct SystemSnapshot {
     pub disks: Vec<DiskSnapshot>,
 }
 
-pub fn collect_system_snapshot() -> SystemSnapshot {
-    let disks: Vec<DiskSnapshot> = Disks::new_with_refreshed_list()
-        .map(|disks| {
-            disks
-                .iter()
-                .map(|disk| DiskSnapshot {
-                    name: disk.name().to_string_lossy().into_owned(),
-                    mount_point: disk.mount_point().to_string_lossy().into_owned(),
-                    available: format_bytes(disk.available_space()),
-                    total: format_bytes(disk.total_space()),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+/// Хранит экземпляр System между обновлениями.
+///
+/// sysinfo рассчитывает загрузку CPU по разнице между последовательными
+/// измерениями. Повторное создание System при каждом обновлении сбрасывает
+/// эту базу и часто приводит к нулевым или нестабильным показателям.
+pub struct SystemMonitor {
+    system: Option<System>,
+    has_collected_snapshot: bool,
+}
 
-    let mut snapshot = SystemSnapshot {
-        os_name: System::long_os_version()
-            .unwrap_or_else(|_| "Версия Windows недоступна".to_owned()),
-        host_name: System::host_name().unwrap_or_else(|_| "Имя компьютера недоступно".to_owned()),
-        cpu_name: "Нет данных от системного источника".to_owned(),
-        logical_processors: 0,
-        cpu_usage: 0.0,
-        memory_summary: "Нет данных об оперативной памяти".to_owned(),
-        memory_usage: 0.0,
-        memory_usage_text: "Нет данных".to_owned(),
-        disks,
-    };
-
-    if let Ok(mut system) = System::new_all() {
-        system.refresh_all();
-
-        let total_memory = system.total_memory();
-        let used_memory = system.used_memory();
-        let memory_usage = if total_memory == 0 {
-            0.0
-        } else {
-            used_memory as f32 / total_memory as f32
-        };
-
-        snapshot.cpu_name = system
-            .cpus()
-            .first()
-            .map(|cpu| cpu.brand().to_owned())
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| "Нет данных от системного источника".to_owned());
-        snapshot.logical_processors = system.cpus().len();
-        snapshot.cpu_usage = system.global_cpu_usage();
-        snapshot.memory_summary = format!(
-            "{} занято из {}",
-            format_bytes(used_memory),
-            format_bytes(total_memory)
-        );
-        snapshot.memory_usage = memory_usage;
-        snapshot.memory_usage_text = format!("{:.1}% занято", memory_usage * 100.0);
+impl SystemMonitor {
+    pub fn new() -> Self {
+        Self {
+            system: System::new_all().ok(),
+            has_collected_snapshot: false,
+        }
     }
 
-    snapshot
+    pub fn collect_snapshot(&mut self) -> SystemSnapshot {
+        // Первый System::new_all уже получил начальные данные. Следующие
+        // обновления используют тот же экземпляр для корректного расчёта CPU.
+        if self.has_collected_snapshot {
+            if let Some(system) = self.system.as_mut() {
+                let _ = system.refresh_all();
+            }
+        }
+        self.has_collected_snapshot = true;
+
+        let disks = Disks::new_with_refreshed_list()
+            .map(|disks| {
+                disks
+                    .iter()
+                    .map(|disk| DiskSnapshot {
+                        name: disk.name().to_string_lossy().into_owned(),
+                        mount_point: disk.mount_point().to_string_lossy().into_owned(),
+                        available: format_bytes(disk.available_space()),
+                        total: format_bytes(disk.total_space()),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut snapshot = SystemSnapshot {
+            os_name: System::long_os_version()
+                .unwrap_or_else(|_| "Версия Windows недоступна".to_owned()),
+            host_name: System::host_name()
+                .unwrap_or_else(|_| "Имя компьютера недоступно".to_owned()),
+            cpu_name: "Нет данных от системного источника".to_owned(),
+            logical_processors: 0,
+            cpu_usage: 0.0,
+            memory_summary: "Нет данных об оперативной памяти".to_owned(),
+            memory_usage: 0.0,
+            memory_usage_text: "Нет данных".to_owned(),
+            disks,
+        };
+
+        if let Some(system) = self.system.as_ref() {
+            let total_memory = system.total_memory();
+            let used_memory = system.used_memory();
+            let memory_usage = if total_memory == 0 {
+                0.0
+            } else {
+                (used_memory as f32 / total_memory as f32).clamp(0.0, 1.0)
+            };
+
+            snapshot.cpu_name = system
+                .cpus()
+                .first()
+                .map(|cpu| cpu.brand().trim().to_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "Нет данных от системного источника".to_owned());
+            snapshot.logical_processors = system.cpus().len();
+            snapshot.cpu_usage = system.global_cpu_usage().clamp(0.0, 100.0);
+            snapshot.memory_summary = format!(
+                "{} занято из {}",
+                format_bytes(used_memory),
+                format_bytes(total_memory)
+            );
+            snapshot.memory_usage = memory_usage;
+            snapshot.memory_usage_text = format!("{:.1}% занято", memory_usage * 100.0);
+        }
+
+        snapshot
+    }
+}
+
+impl Default for SystemMonitor {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -98,6 +131,11 @@ mod tests {
     use super::format_bytes;
 
     #[test]
+    fn formats_zero_bytes() {
+        assert_eq!(format_bytes(0), "0.0 Б");
+    }
+
+    #[test]
     fn formats_bytes() {
         assert_eq!(format_bytes(512), "512.0 Б");
     }
@@ -105,5 +143,20 @@ mod tests {
     #[test]
     fn formats_kibibytes() {
         assert_eq!(format_bytes(1024), "1.0 КиБ");
+    }
+
+    #[test]
+    fn formats_mebibytes() {
+        assert_eq!(format_bytes(1024 * 1024), "1.0 МиБ");
+    }
+
+    #[test]
+    fn formats_gibibytes() {
+        assert_eq!(format_bytes(1024 * 1024 * 1024), "1.0 ГиБ");
+    }
+
+    #[test]
+    fn caps_at_supported_unit_for_large_values() {
+        assert!(format_bytes(u64::MAX).ends_with(" ТиБ"));
     }
 }

@@ -16,3 +16,31 @@ pub trait OurWindowsModule {
         Err(OurWindowsError::NotImplemented(self.id()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ModuleStatus, OurWindowsModule};
+    use crate::OurWindowsError;
+
+    struct PlannedModule;
+
+    impl OurWindowsModule for PlannedModule {
+        fn id(&self) -> &'static str {
+            "planned-module"
+        }
+
+        fn status(&self) -> ModuleStatus {
+            ModuleStatus::Planned
+        }
+    }
+
+    #[test]
+    fn planned_module_does_not_claim_to_initialise() {
+        let module = PlannedModule;
+        assert_eq!(module.status(), ModuleStatus::Planned);
+        assert!(matches!(
+            module.initialise(),
+            Err(OurWindowsError::NotImplemented("planned-module"))
+        ));
+    }
+}

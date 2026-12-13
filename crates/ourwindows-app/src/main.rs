@@ -2,17 +2,24 @@
 mod system_info;
 
 use eframe::egui;
-use system_info::{SystemSnapshot, collect_system_snapshot};
+use ourwindows_core::config::AppConfig;
+use std::path::PathBuf;
+use system_info::{SystemMonitor, SystemSnapshot};
 
 struct OurWindowsApp {
     snapshot: SystemSnapshot,
+    system_monitor: SystemMonitor,
     refreshed_at: std::time::Instant,
     page: Page,
+    config: AppConfig,
+    config_path: PathBuf,
+    settings_message: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Overview,
+    Settings,
     Optimisation,
     IsoBuilder,
     Benchmarks,
@@ -21,18 +28,35 @@ enum Page {
 
 impl Default for OurWindowsApp {
     fn default() -> Self {
+        let config_path = config_path();
+        let config = match AppConfig::load(&config_path) {
+            Ok(config) => config,
+            Err(error) => {
+                tracing::warn!(%error, "Не удалось загрузить настройки, используются значения по умолчанию");
+                AppConfig::default()
+            }
+        };
+
+        let mut system_monitor = SystemMonitor::new();
+        let snapshot = system_monitor.collect_snapshot();
+
         Self {
-            snapshot: collect_system_snapshot(),
+            snapshot,
+            system_monitor,
             refreshed_at: std::time::Instant::now(),
             page: Page::Overview,
+            config,
+            config_path,
+            settings_message: None,
         }
     }
 }
 
 impl eframe::App for OurWindowsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if self.refreshed_at.elapsed() >= std::time::Duration::from_secs(3) {
-            self.snapshot = collect_system_snapshot();
+        let refresh_interval = self.config.refresh_interval_seconds.clamp(1, 60);
+        if self.refreshed_at.elapsed() >= std::time::Duration::from_secs(refresh_interval) {
+            self.snapshot = self.system_monitor.collect_snapshot();
             self.refreshed_at = std::time::Instant::now();
         }
 
@@ -56,6 +80,7 @@ impl eframe::App for OurWindowsApp {
 
                 for (page, title) in [
                     (Page::Overview, "Обзор системы"),
+                    (Page::Settings, "Настройки"),
                     (Page::Optimisation, "Оптимизация"),
                     (Page::IsoBuilder, "Сборка ISO"),
                     (Page::Benchmarks, "Тестирование"),
@@ -67,31 +92,32 @@ impl eframe::App for OurWindowsApp {
                 }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.label("В этой версии системные настройки не изменяются.");
+                    ui.label("Системные настройки не изменяются без отдельного действия.");
                 });
             });
 
         egui::CentralPanel::default().show(ui, |ui| match self.page {
             Page::Overview => self.show_overview(ui),
+            Page::Settings => self.show_settings(ui),
             Page::Optimisation => planned(
                 ui,
                 "Модуль оптимизации",
-                "Анализ служб, автозагрузки, схем электропитания и обратимые профили находятся в планах. Изменение настроек пока недоступно.",
+                "Анализ служб, автозагрузки, схем электропитания и обратимые профили пока не реализованы. Изменение настроек недоступно.",
             ),
             Page::IsoBuilder => planned(
                 ui,
                 "Создание образа Windows",
-                "Выбор официального ISO пользователя, проверка целостности и обслуживание через DISM запланированы. Эта версия не изменяет образы.",
+                "Выбор официального ISO пользователя, проверка целостности и обслуживание через DISM пока не реализованы. Эта версия не изменяет образы.",
             ),
             Page::Benchmarks => planned(
                 ui,
                 "Тестирование производительности",
-                "Сбор реальных показателей и сравнение результатов до и после оптимизации запланированы. Тесты пока не запускаются, фиктивные результаты не отображаются.",
+                "Сбор реальных показателей и сравнение результатов до и после оптимизации пока не реализованы. Фиктивные результаты не отображаются.",
             ),
             Page::Recovery => planned(
                 ui,
                 "Восстановление системы",
-                "Журнал изменений и механизм отката запланированы. Эта версия не изменяет системные настройки.",
+                "Журнал изменений и механизм отката пока не реализованы. Эта версия не изменяет системные настройки.",
             ),
         });
 
@@ -103,7 +129,10 @@ impl eframe::App for OurWindowsApp {
 impl OurWindowsApp {
     fn show_overview(&self, ui: &mut egui::Ui) {
         ui.heading("Сведения о компьютере");
-        ui.label("Только чтение | обновление каждые три секунды");
+        ui.label(format!(
+            "Только чтение | обновление каждые {} сек.",
+            self.config.refresh_interval_seconds
+        ));
         ui.add_space(12.0);
 
         egui::Grid::new("system_facts")
@@ -154,6 +183,57 @@ impl OurWindowsApp {
                 .text(format!("Память: {}", self.snapshot.memory_usage_text)),
         );
     }
+
+    fn show_settings(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Настройки приложения");
+        ui.label("Параметры сохраняются в конфигурационный файл пользователя.");
+        ui.add_space(12.0);
+
+        ui.add(
+            egui::Slider::new(&mut self.config.refresh_interval_seconds, 1..=60)
+                .text("Интервал обновления (сек.)"),
+        );
+
+        ui.add_space(12.0);
+        if ui.button("Сохранить настройки").clicked() {
+            self.settings_message = Some(match self.config.save(&self.config_path) {
+                Ok(()) => "Настройки сохранены.".to_owned(),
+                Err(error) => format!("Не удалось сохранить настройки: {error}"),
+            });
+        }
+
+        if let Some(message) = &self.settings_message {
+            ui.add_space(8.0);
+            ui.label(message);
+        }
+
+        ui.add_space(16.0);
+        ui.label(format!("Файл настроек: {}", self.config_path.display()));
+        ui.label("Телеметрия отключена по умолчанию и в этой версии не отправляется.");
+    }
+}
+
+fn config_path() -> PathBuf {
+    if let Some(app_data) = std::env::var_os("APPDATA") {
+        return PathBuf::from(app_data)
+            .join("OurWindows")
+            .join("config.toml");
+    }
+
+    if let Some(config_home) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(config_home)
+            .join("ourwindows")
+            .join("config.toml");
+    }
+
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+
+    home.join(".config")
+        .join("ourwindows")
+        .join("config.toml")
 }
 
 fn fact(ui: &mut egui::Ui, label: &str, value: &str) {
