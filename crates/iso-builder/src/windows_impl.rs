@@ -613,7 +613,7 @@ fn copy_media_tree<F>(
 where
     F: FnMut(BuildProgress),
 {
-    let total = directory_size(source, excluded_relative)?;
+    let total = directory_size(source, source, excluded_relative)?;
     let mut copied = 0u64;
     copy_directory_entries(
         source,
