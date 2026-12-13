@@ -621,14 +621,8 @@ impl TemporaryIsoOutput {
     }
 }
 
-fn move_file_without_replacement(
-    source: &Path,
-    destination: &Path,
-) -> Result<(), IsoBuilderError> {
-    use windows::{
-        Win32::Storage::FileSystem::MoveFileW,
-        core::PCWSTR,
-    };
+fn move_file_without_replacement(source: &Path, destination: &Path) -> Result<(), IsoBuilderError> {
+    use windows::{Win32::Storage::FileSystem::MoveFileW, core::PCWSTR};
 
     let source_wide = source
         .as_os_str()
