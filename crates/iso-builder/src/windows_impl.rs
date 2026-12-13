@@ -1025,7 +1025,12 @@ fn short_path_for_oscdimg(path: &Path) -> Result<OsString, IsoBuilderError> {
 #[cfg(test)]
 mod dism_export_tests {
     use super::export_image_arguments;
-    use std::{ffi::OsStr, fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        ffi::OsStr,
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     fn temp_dir() -> PathBuf {
         let timestamp = SystemTime::now()
@@ -1058,7 +1063,11 @@ mod dism_export_tests {
         fs::write(&destination, b"existing WIM").unwrap();
 
         let args = export_image_arguments(&source, 7, &destination);
-        assert!(!args.iter().any(|arg| arg.to_string_lossy().starts_with("/Compress")));
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg.to_string_lossy().starts_with("/Compress"))
+        );
         assert!(args.iter().any(|arg| arg == OsStr::new("/CheckIntegrity")));
 
         fs::remove_dir_all(directory).unwrap();
