@@ -2375,6 +2375,7 @@ dependencies = [
  "eframe",
  "ourwindows-core",
  "sysinfo",
+ "windows",
 ]
 
 [[package]]

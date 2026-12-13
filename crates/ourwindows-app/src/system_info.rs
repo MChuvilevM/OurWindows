@@ -1,3 +1,4 @@
+use crate::gpu_info::GpuAdapterSnapshot;
 use sysinfo::{Disks, System};
 
 #[derive(Clone, Debug)]
@@ -19,6 +20,7 @@ pub struct SystemSnapshot {
     pub memory_usage: f32,
     pub memory_usage_text: String,
     pub disks: Vec<DiskSnapshot>,
+    pub gpu_adapters: Vec<GpuAdapterSnapshot>,
 }
 
 /// Хранит экземпляр System между обновлениями.
@@ -29,13 +31,19 @@ pub struct SystemSnapshot {
 pub struct SystemMonitor {
     system: Option<System>,
     has_collected_snapshot: bool,
+    gpu_adapters: Vec<GpuAdapterSnapshot>,
 }
 
 impl SystemMonitor {
     pub fn new() -> Self {
+        Self::with_gpu_adapters(Vec::new())
+    }
+
+    pub fn with_gpu_adapters(gpu_adapters: Vec<GpuAdapterSnapshot>) -> Self {
         Self {
             system: System::new_all().ok(),
             has_collected_snapshot: false,
+            gpu_adapters,
         }
     }
 
@@ -75,6 +83,7 @@ impl SystemMonitor {
             memory_usage: 0.0,
             memory_usage_text: "Нет данных".to_owned(),
             disks,
+            gpu_adapters: self.gpu_adapters.clone(),
         };
 
         if let Some(system) = self.system.as_ref() {
@@ -113,7 +122,7 @@ impl Default for SystemMonitor {
     }
 }
 
-fn format_bytes(bytes: u64) -> String {
+pub(crate) fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ"];
     let mut value = bytes as f64;
     let mut unit = 0;

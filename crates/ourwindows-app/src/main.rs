@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod gpu_info;
 mod system_info;
 
 use eframe::egui;
@@ -39,7 +40,8 @@ impl Default for OurWindowsApp {
             ),
         };
 
-        let mut system_monitor = SystemMonitor::new();
+        let gpu_adapters = gpu_info::enumerate_adapters();
+        let mut system_monitor = SystemMonitor::with_gpu_adapters(gpu_adapters);
         let snapshot = system_monitor.collect_snapshot();
 
         Self {
@@ -150,11 +152,59 @@ impl OurWindowsApp {
                     &self.snapshot.logical_processors.to_string(),
                 );
                 fact(ui, "Оперативная память", &self.snapshot.memory_summary);
-                fact(
-                    ui,
-                    "Видеокарта",
-                    "Нет данных: сбор информации пока не реализован",
-                );
+                if self.snapshot.gpu_adapters.is_empty() {
+                    fact(ui, "Видеокарта", "Графические адаптеры не обнаружены");
+                } else {
+                    ui.strong("Видеокарта");
+                    ui.vertical(|ui| {
+                        for adapter in &self.snapshot.gpu_adapters {
+                            ui.group(|ui| {
+                                ui.strong(&adapter.name);
+
+                                let mut details = Vec::new();
+                                if adapter.is_primary == Some(true) {
+                                    details.push("основной адаптер");
+                                }
+                                if adapter.is_attached_to_desktop == Some(true) {
+                                    details.push("подключён к рабочему столу");
+                                }
+                                if adapter.is_software == Some(true) {
+                                    details.push("программный адаптер");
+                                }
+                                if !details.is_empty() {
+                                    ui.small(details.join(" | "));
+                                }
+
+                                if let (Some(vendor_id), Some(device_id)) =
+                                    (adapter.vendor_id, adapter.device_id)
+                                {
+                                    ui.small(format!("PCI: {vendor_id:04X}:{device_id:04X}"));
+                                }
+                                if let Some(memory) = adapter.dedicated_video_memory {
+                                    ui.label(format!(
+                                        "Выделенная видеопамять: {}",
+                                        gpu_info::format_memory(memory)
+                                    ));
+                                }
+                                if let Some(memory) = adapter.dedicated_system_memory
+                                    && memory > 0
+                                {
+                                    ui.label(format!(
+                                        "Выделенная системная память: {}",
+                                        gpu_info::format_memory(memory)
+                                    ));
+                                }
+                                if let Some(memory) = adapter.shared_system_memory {
+                                    ui.label(format!(
+                                        "Максимум общей системной памяти: {}",
+                                        gpu_info::format_memory(memory)
+                                    ));
+                                }
+                            });
+                        }
+                    });
+                    ui.end_row();
+                }
             });
 
         ui.add_space(18.0);
