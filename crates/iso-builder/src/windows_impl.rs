@@ -190,8 +190,14 @@ impl DismClient {
         source_file: &Path,
         source_index: u32,
         destination_file: &Path,
+        swm_file_pattern: Option<&Path>,
     ) -> Result<(), IsoBuilderError> {
-        let args = export_image_arguments(source_file, source_index, destination_file);
+        let args = export_image_arguments(
+            source_file,
+            source_index,
+            destination_file,
+            swm_file_pattern,
+        );
         self.run(args)?;
         Ok(())
     }
@@ -362,6 +368,7 @@ fn export_image_arguments(
     source_file: &Path,
     source_index: u32,
     destination_file: &Path,
+    swm_file_pattern: Option<&Path>,
 ) -> Vec<OsString> {
     let destination_is_new = !destination_file.exists();
     let mut args = vec![
@@ -370,6 +377,10 @@ fn export_image_arguments(
         OsString::from(format!("/SourceIndex:{source_index}")),
         path_argument("/DestinationImageFile:", destination_file),
     ];
+
+    if let Some(pattern) = swm_file_pattern {
+        args.push(path_argument("/SWMFile:", pattern));
+    }
 
     // DISM accepts /Compress only while creating the destination WIM.
     // Subsequent image exports append to that WIM and inherit its compression.
@@ -387,10 +398,23 @@ fn path_argument(prefix: &str, path: &Path) -> OsString {
     argument
 }
 
+struct InstallImageSource {
+    primary_file: PathBuf,
+    kind: InstallImageKind,
+    files: Vec<PathBuf>,
+}
+
+impl InstallImageSource {
+    fn swm_file_pattern(&self) -> Option<PathBuf> {
+        (self.kind == InstallImageKind::Swm)
+            .then(|| self.primary_file.with_file_name("install*.swm"))
+    }
+}
+
 fn inspect_mounted_iso(
     mounted: &MountedIso,
     dism: &DismClient,
-) -> Result<(IsoInspection, PathBuf), IsoBuilderError> {
+) -> Result<(IsoInspection, InstallImageSource), IsoBuilderError> {
     let sources_directory = mounted.root.join("sources");
     if !sources_directory.is_dir() || !sources_directory.join("boot.wim").is_file() {
         return Err(IsoBuilderError::BootFileNotFound(
@@ -399,7 +423,7 @@ fn inspect_mounted_iso(
     }
 
     let install_image = find_install_image(&sources_directory)?;
-    let images = dism.get_images(&install_image.0)?;
+    let images = dism.get_images(&install_image.primary_file)?;
     if images.is_empty() {
         return Err(IsoBuilderError::NoWindowsImages);
     }
@@ -424,55 +448,128 @@ fn inspect_mounted_iso(
     Ok((
         IsoInspection {
             source_iso: mounted.source_iso.clone(),
-            install_image_kind: install_image.1,
+            install_image_kind: install_image.kind,
             images,
             has_bios_boot: bios_boot,
             has_uefi_boot: uefi_boot,
             volume_label: mounted.volume_label.clone(),
         },
-        install_image.0,
+        install_image,
     ))
+}
+
+fn split_install_image_files(
+    sources_directory: &Path,
+) -> Result<Vec<PathBuf>, IsoBuilderError> {
+    let mut first_part = None;
+    let mut numbered_parts = std::collections::BTreeMap::<u32, PathBuf>::new();
+
+    for entry in fs::read_dir(sources_directory)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+
+        let file_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !file_name.starts_with("install") || !file_name.ends_with(".swm") {
+            continue;
+        }
+
+        let part_number = &file_name["install".len()..file_name.len() - ".swm".len()];
+        let path = entry.path();
+
+        if part_number.is_empty() {
+            if first_part.replace(path).is_some() {
+                return Err(IsoBuilderError::InvalidSplitInstallImageSet(
+                    "найдено несколько файлов install.swm".to_owned(),
+                ));
+            }
+            continue;
+        }
+
+        let number = part_number.parse::<u32>().ok().filter(|number| *number >= 2);
+        let Some(number) = number else {
+            return Err(IsoBuilderError::InvalidSplitInstallImageSet(format!(
+                "неожиданное имя части: {file_name}"
+            )));
+        };
+
+        if numbered_parts.insert(number, path).is_some() {
+            return Err(IsoBuilderError::InvalidSplitInstallImageSet(format!(
+                "номер части {number} встречается несколько раз"
+            )));
+        }
+    }
+
+    let Some(first_part) = first_part else {
+        if numbered_parts.is_empty() {
+            return Ok(Vec::new());
+        }
+        return Err(IsoBuilderError::InvalidSplitInstallImageSet(
+            "отсутствует первая часть install.swm".to_owned(),
+        ));
+    };
+
+    if let Some((&last_number, _)) = numbered_parts.last_key_value() {
+        for number in 2..=last_number {
+            if !numbered_parts.contains_key(&number) {
+                return Err(IsoBuilderError::InvalidSplitInstallImageSet(format!(
+                    "отсутствует часть install{number}.swm"
+                )));
+            }
+        }
+    }
+
+    let mut files = Vec::with_capacity(numbered_parts.len() + 1);
+    files.push(first_part);
+    files.extend(numbered_parts.into_values());
+    Ok(files)
 }
 
 fn find_install_image(
     sources_directory: &Path,
-) -> Result<(PathBuf, InstallImageKind), IsoBuilderError> {
+) -> Result<InstallImageSource, IsoBuilderError> {
     let mut wim = None;
     let mut esd = None;
-    let mut swm_found = false;
 
     for entry in fs::read_dir(sources_directory)? {
         let entry = entry?;
         let file_name = entry.file_name();
-        if file_name
-            .to_string_lossy()
-            .eq_ignore_ascii_case("install.wim")
-        {
+        if file_name.to_string_lossy().eq_ignore_ascii_case("install.wim") {
             wim = Some(entry.path());
-        } else if file_name
-            .to_string_lossy()
-            .eq_ignore_ascii_case("install.esd")
-        {
+        } else if file_name.to_string_lossy().eq_ignore_ascii_case("install.esd") {
             esd = Some(entry.path());
-        } else if file_name
-            .to_string_lossy()
-            .eq_ignore_ascii_case("install.swm")
-        {
-            swm_found = true;
         }
     }
 
-    if wim.is_some() && esd.is_some() {
+    let swm_files = split_install_image_files(sources_directory)?;
+    let source_count = usize::from(wim.is_some())
+        + usize::from(esd.is_some())
+        + usize::from(!swm_files.is_empty());
+    if source_count > 1 {
         return Err(IsoBuilderError::AmbiguousInstallImages);
     }
+
     if let Some(path) = wim {
-        return Ok((path, InstallImageKind::Wim));
+        return Ok(InstallImageSource {
+            primary_file: path.clone(),
+            kind: InstallImageKind::Wim,
+            files: vec![path],
+        });
     }
     if let Some(path) = esd {
-        return Ok((path, InstallImageKind::Esd));
+        return Ok(InstallImageSource {
+            primary_file: path.clone(),
+            kind: InstallImageKind::Esd,
+            files: vec![path],
+        });
     }
-    if swm_found {
-        return Err(IsoBuilderError::SplitInstallImageNotSupported);
+    if let Some(primary_file) = swm_files.first().cloned() {
+        return Ok(InstallImageSource {
+            primary_file,
+            kind: InstallImageKind::Swm,
+            files: swm_files,
+        });
     }
 
     Err(IsoBuilderError::InstallImageNotFound)
@@ -576,10 +673,21 @@ where
     }
 
     let excluded_relative = source_install_image
-        .strip_prefix(&mounted.root)
-        .map_err(|_| IsoBuilderError::WorkspaceOnSourceImage)?;
-    let media_bytes = directory_size(&mounted.root, &mounted.root, excluded_relative)?;
-    let install_image_bytes = fs::metadata(&source_install_image)?.len();
+        .files
+        .iter()
+        .map(|path| {
+            path.strip_prefix(&mounted.root)
+                .map(PathBuf::from)
+                .map_err(|_| IsoBuilderError::WorkspaceOnSourceImage)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let media_bytes = directory_size(&mounted.root, &mounted.root, &excluded_relative)?;
+    let install_image_bytes = source_install_image.files.iter().try_fold(
+        0u64,
+        |total, path| {
+            Ok::<u64, IsoBuilderError>(total.saturating_add(fs::metadata(path)?.len()))
+        },
+    )?;
 
     report_progress(BuildProgress {
         stage: BuildStage::CheckingSpace,
@@ -640,7 +748,13 @@ where
 
     let mut exported_images = Vec::with_capacity(selected_images.len());
     for (position, image) in selected_images.iter().enumerate() {
-        dism.export_image(&source_install_image, image.index, &destination_wim)?;
+        let swm_file_pattern = source_install_image.swm_file_pattern();
+        dism.export_image(
+            &source_install_image.primary_file,
+            image.index,
+            &destination_wim,
+            swm_file_pattern.as_deref(),
+        )?;
         exported_images.push((*image).clone());
 
         report_progress(BuildProgress {
@@ -1231,14 +1345,14 @@ fn select_images<'a>(
 fn directory_size(
     root: &Path,
     current: &Path,
-    excluded_relative: &Path,
+    excluded_relative: &[PathBuf],
 ) -> Result<u64, IsoBuilderError> {
     let mut total = 0u64;
     for entry in fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
         let relative = path.strip_prefix(root).unwrap_or(&path);
-        if relative == excluded_relative {
+        if excluded_relative.iter().any(|excluded| relative == excluded) {
             continue;
         }
 
@@ -1274,7 +1388,7 @@ fn estimate_space_requirements(
     // ESD обычно сильнее сжат, поэтому закладываем больший запас при
     // преобразовании в WIM. Для WIM также используем запас на реэкспорт.
     let export_multiplier = match kind {
-        InstallImageKind::Wim => 2,
+        InstallImageKind::Wim | InstallImageKind::Swm => 2,
         InstallImageKind::Esd => 3,
     };
     let estimated_wim_bytes = install_image_bytes.saturating_mul(export_multiplier);
@@ -1462,7 +1576,7 @@ mod disk_space_tests {
 fn copy_media_tree<F>(
     source: &Path,
     destination: &Path,
-    excluded_relative: &Path,
+    excluded_relative: &[PathBuf],
     total: u64,
     report_progress: &mut F,
 ) -> Result<u64, IsoBuilderError>
@@ -1486,7 +1600,7 @@ fn copy_directory_entries<F>(
     root: &Path,
     destination: &Path,
     current: &Path,
-    excluded_relative: &Path,
+    excluded_relative: &[PathBuf],
     total: u64,
     copied: &mut u64,
     report_progress: &mut F,
@@ -1500,7 +1614,7 @@ where
         let relative = source_path
             .strip_prefix(root)
             .map_err(|_| IsoBuilderError::WorkspaceOnSourceImage)?;
-        if relative == excluded_relative {
+        if excluded_relative.iter().any(|excluded| relative == excluded) {
             continue;
         }
 
@@ -1718,7 +1832,7 @@ mod dism_export_tests {
         let source = directory.join("install.esd");
         let destination = directory.join("install.wim");
 
-        let args = export_image_arguments(&source, 4, &destination);
+        let args = export_image_arguments(&source, 4, &destination, None);
         assert!(args.iter().any(|arg| arg == OsStr::new("/Compress:max")));
         assert!(args.iter().any(|arg| arg == OsStr::new("/CheckIntegrity")));
 
@@ -1732,13 +1846,29 @@ mod dism_export_tests {
         let destination = directory.join("install.wim");
         fs::write(&destination, b"existing WIM").unwrap();
 
-        let args = export_image_arguments(&source, 7, &destination);
+        let args = export_image_arguments(&source, 7, &destination, None);
         assert!(
             !args
                 .iter()
                 .any(|arg| arg.to_string_lossy().starts_with("/Compress"))
         );
         assert!(args.iter().any(|arg| arg == OsStr::new("/CheckIntegrity")));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn split_source_export_passes_swm_file_pattern() {
+        let directory = temp_dir();
+        let source = directory.join("install.swm");
+        let pattern = directory.join("install*.swm");
+        let destination = directory.join("install.wim");
+
+        let args = export_image_arguments(&source, 4, &destination, Some(&pattern));
+        let mut expected = OsString::from("/SWMFile:");
+        expected.push(&pattern);
+        assert!(args.iter().any(|arg| arg == &expected));
+        assert!(args.iter().any(|arg| arg == OsStr::new("/Compress:max")));
 
         fs::remove_dir_all(directory).unwrap();
     }
@@ -1866,5 +1996,81 @@ mod publication_tests {
             ensure_image_catalog_matches(&expected, &[image(1, "Windows 11 Home")], "тестовом WIM")
                 .is_err()
         );
+    }
+}
+
+
+#[cfg(test)]
+mod split_install_image_tests {
+    use super::{find_install_image, split_install_image_files};
+    use crate::{InstallImageKind, IsoBuilderError};
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temp_dir() -> PathBuf {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("ourwindows-swm-{timestamp}"));
+        fs::create_dir(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn detects_and_orders_complete_split_install_image_set() {
+        let directory = temp_dir();
+        fs::write(directory.join("install3.swm"), b"part 3").unwrap();
+        fs::write(directory.join("install.swm"), b"part 1").unwrap();
+        fs::write(directory.join("install2.swm"), b"part 2").unwrap();
+        fs::write(directory.join("boot.wim"), b"boot").unwrap();
+
+        let files = split_install_image_files(&directory).unwrap();
+        let names = files
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["install.swm", "install2.swm", "install3.swm"]);
+
+        let source = find_install_image(&directory).unwrap();
+        assert_eq!(source.kind, InstallImageKind::Swm);
+        assert_eq!(source.files.len(), 3);
+        assert_eq!(source.primary_file.file_name().unwrap(), "install.swm");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_missing_split_part() {
+        let directory = temp_dir();
+        fs::write(directory.join("install.swm"), b"part 1").unwrap();
+        fs::write(directory.join("install3.swm"), b"part 3").unwrap();
+
+        let error = split_install_image_files(&directory).unwrap_err();
+        assert!(matches!(error, IsoBuilderError::InvalidSplitInstallImageSet(_)));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_numbered_parts_without_first_part() {
+        let directory = temp_dir();
+        fs::write(directory.join("install2.swm"), b"part 2").unwrap();
+
+        let error = split_install_image_files(&directory).unwrap_err();
+        assert!(matches!(error, IsoBuilderError::InvalidSplitInstallImageSet(_)));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_ambiguous_wim_and_swm_sources() {
+        let directory = temp_dir();
+        fs::write(directory.join("install.wim"), b"wim").unwrap();
+        fs::write(directory.join("install.swm"), b"swm").unwrap();
+
+        let error = find_install_image(&directory).unwrap_err();
+        assert!(matches!(error, IsoBuilderError::AmbiguousInstallImages));
+        fs::remove_dir_all(directory).unwrap();
     }
 }

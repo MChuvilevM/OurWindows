@@ -43,6 +43,7 @@ use serde::Serialize;
 pub enum InstallImageKind {
     Wim,
     Esd,
+    Swm,
 }
 
 impl InstallImageKind {
@@ -50,6 +51,7 @@ impl InstallImageKind {
         match self {
             Self::Wim => "wim",
             Self::Esd => "esd",
+            Self::Swm => "swm",
         }
     }
 }
@@ -183,8 +185,8 @@ pub enum IsoBuilderError {
     InstallImageNotFound,
     #[error("найдены одновременно install.wim и install.esd; источник неоднозначен")]
     AmbiguousInstallImages,
-    #[error("обнаружен разделённый install.swm. Поддержка SWM будет добавлена отдельно")]
-    SplitInstallImageNotSupported,
+    #[error("набор разделённого install.swm некорректен: {0}")]
+    InvalidSplitInstallImageSet(String),
     #[error("в исходном образе отсутствует загрузочный файл: {0}")]
     BootFileNotFound(PathBuf),
     #[error("в образе не найдено ни одной редакции Windows")]
@@ -298,6 +300,7 @@ mod tests {
     fn install_image_kind_has_expected_extensions() {
         assert_eq!(InstallImageKind::Wim.extension(), "wim");
         assert_eq!(InstallImageKind::Esd.extension(), "esd");
+        assert_eq!(InstallImageKind::Swm.extension(), "swm");
     }
 
     #[test]
