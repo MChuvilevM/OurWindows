@@ -913,6 +913,21 @@ fn config_path() -> PathBuf {
     home.join(".config").join("ourwindows").join("config.toml")
 }
 
+fn yes_no(value: bool) -> &'static str {
+    if value { "есть" } else { "нет" }
+}
+
+fn format_size(bytes: u64) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+
+    if bytes as f64 >= GIB {
+        format!("{:.2} ГиБ", bytes as f64 / GIB)
+    } else {
+        format!("{:.1} МиБ", bytes as f64 / MIB)
+    }
+}
+
 fn fact(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.strong(label);
     ui.label(value);
