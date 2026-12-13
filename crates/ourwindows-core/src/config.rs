@@ -51,10 +51,10 @@ impl AppConfig {
     pub fn save(&self, path: &Path) -> Result<()> {
         self.validate()?;
 
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
 
         fs::write(path, toml::to_string_pretty(self)?)?;
@@ -146,6 +146,23 @@ telemetry_enabled = false
     fn missing_config_uses_defaults() {
         let path = temporary_config_path();
         assert_eq!(AppConfig::load(&path).unwrap(), AppConfig::default());
+    }
+
+    #[test]
+    fn save_creates_missing_parent_directories() {
+        let path = temporary_config_path()
+            .with_extension("nested")
+            .join("settings")
+            .join("config.toml");
+        let config = AppConfig {
+            refresh_interval_seconds: 12,
+            ..AppConfig::default()
+        };
+
+        config.save(&path).unwrap();
+        assert_eq!(AppConfig::load(&path).unwrap(), config);
+
+        fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
     }
 
     #[test]
