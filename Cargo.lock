@@ -2459,7 +2459,7 @@ version = "0.1.0"
 dependencies = [
  "ourwindows-core",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "toml",
  "windows",
 ]
