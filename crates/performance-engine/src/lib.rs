@@ -78,10 +78,7 @@ pub fn apply_power_scheme(
     let previous = schemes
         .iter()
         .find(|scheme| scheme.is_active)
-        .ok_or(PerformanceError::WindowsApi {
-            operation: "PowerGetActiveScheme",
-            code: 0,
-        })?;
+        .ok_or(PerformanceError::NoActivePowerScheme)?;
 
     if previous.id.eq_ignore_ascii_case(&target.id) {
         return Err(PerformanceError::PowerSchemeAlreadyActive);
@@ -272,7 +269,7 @@ mod platform {
             .map_err(|_| windows_error("GUID::try_from", 87))?;
 
         // SAFETY: guid is a valid GUID obtained from PowerEnumerate.
-        let status = unsafe { PowerSetActiveScheme(None, Some(&guid)) };
+        let status = unsafe { PowerSetActiveScheme(None, Some(&guid as *const GUID)) };
         if status.0 != 0 {
             return Err(windows_error("PowerSetActiveScheme", status.0));
         }
@@ -287,7 +284,7 @@ mod platform {
         let status = unsafe {
             PowerReadFriendlyName(
                 None,
-                Some(guid),
+                Some(guid as *const GUID),
                 None,
                 None,
                 Some(buffer.as_mut_ptr().cast::<u8>()),
