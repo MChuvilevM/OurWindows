@@ -663,9 +663,47 @@ where
         "созданном install.wim",
     )?;
 
-    // С исходным ISO больше не работаем. Освобождаем его до монтирования
-    // временного результата, сохраняя пользовательские ранее смонтированные образы.
+    // С исходным ISO больше не работаем. Освобождаем его до offline inventory,
+    // сохраняя пользовательские ранее смонтированные образы.
     mounted.dismount()?;
+
+    report_progress(BuildProgress {
+        stage: BuildStage::Inventory,
+        message: "Инвентаризация Appx, компонентов, драйверов и пакетов выбранных редакций"
+            .to_owned(),
+        completed: Some(0),
+        total: Some(exported_metadata.len() as u64),
+    });
+
+    let mut inventories = Vec::with_capacity(exported_metadata.len());
+    for (position, exported_image) in exported_metadata.iter().enumerate() {
+        let source_image = selected_images
+            .iter()
+            .find(|image| image_identity(image) == image_identity(exported_image))
+            .ok_or_else(|| {
+                IsoBuilderError::VerificationFailed(format!(
+                    "не найден исходный индекс для экспортированной редакции {}",
+                    exported_image.name
+                ))
+            })?;
+
+        let inventory = collect_image_inventory(
+            &dism,
+            &destination_wim,
+            source_image,
+            exported_image,
+            &workspace,
+        )?;
+        report_progress(BuildProgress {
+            stage: BuildStage::Inventory,
+            message: format!("Инвентаризация завершена: {}", exported_image.name),
+            completed: Some((position + 1) as u64),
+            total: Some(exported_metadata.len() as u64),
+        });
+        inventories.push(inventory);
+    }
+
+    let inventory_path = write_image_inventory(&workspace, &inventories)?;
 
     report_progress(BuildProgress {
         stage: BuildStage::CreatingIso,
@@ -745,6 +783,33 @@ where
         total: None,
     });
     let source_size_bytes = fs::metadata(&source_iso)?.len();
+    let mut manifest_images = Vec::with_capacity(selected_images.len());
+    for image in &selected_images {
+        let inventory = inventories
+            .iter()
+            .find(|entry| entry.source_index == image.index)
+            .ok_or_else(|| {
+                IsoBuilderError::VerificationFailed(format!(
+                    "инвентаризация для редакции {} отсутствует",
+                    image.name
+                ))
+            })?;
+
+        manifest_images.push(ManifestImage {
+            source_index: image.index,
+            exported_index: inventory.exported_index,
+            name: image.name.clone(),
+            description: image.description.clone(),
+            architecture: image.architecture.clone(),
+            version: image.version.clone(),
+            languages: image.languages.clone(),
+            provisioned_appx_count: inventory.provisioned_appx_packages.len(),
+            optional_features_count: inventory.optional_features.len(),
+            driver_packages_count: inventory.driver_packages.len(),
+            servicing_packages_count: inventory.servicing_packages.len(),
+        });
+    }
+
     let manifest = IsoBuildManifest {
         schema_version: 1,
         generated_at_unix_seconds: std::time::SystemTime::now()
@@ -765,17 +830,8 @@ where
         oscdimg_version: file_version(&oscdimg),
         dism_file: file_name_or_fallback(&dism.executable, "Dism.exe"),
         dism_version: file_version(&dism.executable),
-        selected_images: selected_images
-            .iter()
-            .map(|image| ManifestImage {
-                source_index: image.index,
-                name: image.name.clone(),
-                description: image.description.clone(),
-                architecture: image.architecture.clone(),
-                version: image.version.clone(),
-                languages: image.languages.clone(),
-            })
-            .collect(),
+        inventory_file: file_name_or_fallback(&inventory_path, "image-inventory.toml"),
+        selected_images: manifest_images,
     };
     let manifest_path = write_build_manifest(&workspace, &manifest)?;
 
@@ -796,6 +852,8 @@ where
         output_iso: plan.output_iso.clone(),
         workspace_directory: workspace,
         exported_images,
+        inventories,
+        inventory_path,
         output_size_bytes,
         manifest_path,
         source_sha256,
@@ -967,17 +1025,23 @@ struct IsoBuildManifest {
     oscdimg_version: Option<String>,
     dism_file: String,
     dism_version: Option<String>,
+    inventory_file: String,
     selected_images: Vec<ManifestImage>,
 }
 
 #[derive(Serialize)]
 struct ManifestImage {
     source_index: u32,
+    exported_index: u32,
     name: String,
     description: Option<String>,
     architecture: Option<String>,
     version: Option<String>,
     languages: Vec<String>,
+    provisioned_appx_count: usize,
+    optional_features_count: usize,
+    driver_packages_count: usize,
+    servicing_packages_count: usize,
 }
 
 fn file_name_or_fallback(path: &Path, fallback: &str) -> String {
