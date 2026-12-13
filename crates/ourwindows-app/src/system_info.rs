@@ -1,3 +1,4 @@
+use crate::gpu_info::{self, GpuAdapterSnapshot};
 use sysinfo::{Disks, System};
 
 #[derive(Clone, Debug)]
@@ -19,6 +20,7 @@ pub struct SystemSnapshot {
     pub memory_usage: f32,
     pub memory_usage_text: String,
     pub disks: Vec<DiskSnapshot>,
+    pub gpu_adapters: Vec<GpuAdapterSnapshot>,
 }
 
 /// Хранит экземпляр System между обновлениями.
@@ -75,6 +77,7 @@ impl SystemMonitor {
             memory_usage: 0.0,
             memory_usage_text: "Нет данных".to_owned(),
             disks,
+            gpu_adapters: gpu_info::enumerate_adapters(),
         };
 
         if let Some(system) = self.system.as_ref() {
