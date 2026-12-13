@@ -8,8 +8,8 @@ use std::{
 };
 
 use crate::{
-    BuildProgress, BuildStage, ImageInventory, InstallImageKind, IsoBuildPlan, IsoBuildReport,
-    IsoBuilderError, IsoInspection, WindowsImageInfo, APPX_REMOVAL_OPTIONS,
+    APPX_REMOVAL_OPTIONS, BuildProgress, BuildStage, ImageInventory, InstallImageKind,
+    IsoBuildPlan, IsoBuildReport, IsoBuilderError, IsoInspection, WindowsImageInfo,
     dism::parse_dism_image_info,
     inventory::{parse_image_inventory, parse_provisioned_appx_packages},
 };
@@ -424,14 +424,9 @@ fn remove_provisioned_appx_packages(
     selected_families: &[String],
     workspace: &Path,
 ) -> Result<Vec<String>, IsoBuilderError> {
-    let mount_directory =
-        workspace.join(format!("servicing-mount-{}", exported_image.index));
-    let mut mounted = MountedWim::mount_for_servicing(
-        dism,
-        wim_file,
-        exported_image.index,
-        mount_directory,
-    )?;
+    let mount_directory = workspace.join(format!("servicing-mount-{}", exported_image.index));
+    let mut mounted =
+        MountedWim::mount_for_servicing(dism, wim_file, exported_image.index, mount_directory)?;
 
     let provisioned_packages = dism.get_provisioned_appx_packages(mounted.path())?;
     let mut package_names = provisioned_packages
@@ -1750,7 +1745,10 @@ mod appx_removal_tests {
             "Microsoft.BingNewsExtras_4.2.0.0_neutral__8wekyb3d8bbwe",
             "Microsoft.BingNews"
         ));
-        assert!(!package_matches_family("Microsoft.BingNews", "Microsoft.BingNews"));
+        assert!(!package_matches_family(
+            "Microsoft.BingNews",
+            "Microsoft.BingNews"
+        ));
     }
 
     #[test]
@@ -1759,7 +1757,10 @@ mod appx_removal_tests {
         assert!(validate_appx_removal_selection(std::slice::from_ref(&family)).is_ok());
 
         let error = validate_appx_removal_selection(&["Unknown.App".to_owned()]).unwrap_err();
-        assert!(matches!(error, IsoBuilderError::UnknownAppxRemovalFamily(_)));
+        assert!(matches!(
+            error,
+            IsoBuilderError::UnknownAppxRemovalFamily(_)
+        ));
     }
 
     #[test]
@@ -1767,7 +1768,10 @@ mod appx_removal_tests {
         let family = APPX_REMOVAL_OPTIONS[0].package_family.to_owned();
         let error = validate_appx_removal_selection(&[family.clone(), family]).unwrap_err();
 
-        assert!(matches!(error, IsoBuilderError::DuplicateAppxRemovalFamily(_)));
+        assert!(matches!(
+            error,
+            IsoBuilderError::DuplicateAppxRemovalFamily(_)
+        ));
     }
 }
 

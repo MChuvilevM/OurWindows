@@ -51,9 +51,7 @@ fn field(record: &BTreeMap<String, String>, name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-pub(crate) fn parse_provisioned_appx_packages(
-    appx_output: &str,
-) -> Vec<ProvisionedAppxInventory> {
+pub(crate) fn parse_provisioned_appx_packages(appx_output: &str) -> Vec<ProvisionedAppxInventory> {
     parse_records(appx_output, "displayname")
         .into_iter()
         .filter_map(|record| {
