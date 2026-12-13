@@ -458,9 +458,7 @@ fn inspect_mounted_iso(
     ))
 }
 
-fn split_install_image_files(
-    sources_directory: &Path,
-) -> Result<Vec<PathBuf>, IsoBuilderError> {
+fn split_install_image_files(sources_directory: &Path) -> Result<Vec<PathBuf>, IsoBuilderError> {
     let mut first_part = None;
     let mut numbered_parts = std::collections::BTreeMap::<u32, PathBuf>::new();
 
@@ -487,7 +485,10 @@ fn split_install_image_files(
             continue;
         }
 
-        let number = part_number.parse::<u32>().ok().filter(|number| *number >= 2);
+        let number = part_number
+            .parse::<u32>()
+            .ok()
+            .filter(|number| *number >= 2);
         let Some(number) = number else {
             return Err(IsoBuilderError::InvalidSplitInstallImageSet(format!(
                 "неожиданное имя части: {file_name}"
@@ -526,26 +527,30 @@ fn split_install_image_files(
     Ok(files)
 }
 
-fn find_install_image(
-    sources_directory: &Path,
-) -> Result<InstallImageSource, IsoBuilderError> {
+fn find_install_image(sources_directory: &Path) -> Result<InstallImageSource, IsoBuilderError> {
     let mut wim = None;
     let mut esd = None;
 
     for entry in fs::read_dir(sources_directory)? {
         let entry = entry?;
         let file_name = entry.file_name();
-        if file_name.to_string_lossy().eq_ignore_ascii_case("install.wim") {
+        if file_name
+            .to_string_lossy()
+            .eq_ignore_ascii_case("install.wim")
+        {
             wim = Some(entry.path());
-        } else if file_name.to_string_lossy().eq_ignore_ascii_case("install.esd") {
+        } else if file_name
+            .to_string_lossy()
+            .eq_ignore_ascii_case("install.esd")
+        {
             esd = Some(entry.path());
         }
     }
 
     let swm_files = split_install_image_files(sources_directory)?;
-    let source_count = usize::from(wim.is_some())
-        + usize::from(esd.is_some())
-        + usize::from(!swm_files.is_empty());
+    let source_count = (wim.is_some() as usize)
+        + (esd.is_some() as usize)
+        + (!swm_files.is_empty() as usize);
     if source_count > 1 {
         return Err(IsoBuilderError::AmbiguousInstallImages);
     }
@@ -682,12 +687,12 @@ where
         })
         .collect::<Result<Vec<_>, _>>()?;
     let media_bytes = directory_size(&mounted.root, &mounted.root, &excluded_relative)?;
-    let install_image_bytes = source_install_image.files.iter().try_fold(
-        0u64,
-        |total, path| {
+    let install_image_bytes = source_install_image
+        .files
+        .iter()
+        .try_fold(0u64, |total, path| {
             Ok::<u64, IsoBuilderError>(total.saturating_add(fs::metadata(path)?.len()))
-        },
-    )?;
+        })?;
 
     report_progress(BuildProgress {
         stage: BuildStage::CheckingSpace,
@@ -1352,7 +1357,10 @@ fn directory_size(
         let entry = entry?;
         let path = entry.path();
         let relative = path.strip_prefix(root).unwrap_or(&path);
-        if excluded_relative.iter().any(|excluded| relative == excluded) {
+        if excluded_relative
+            .iter()
+            .any(|excluded| relative == excluded)
+        {
             continue;
         }
 
@@ -1614,7 +1622,10 @@ where
         let relative = source_path
             .strip_prefix(root)
             .map_err(|_| IsoBuilderError::WorkspaceOnSourceImage)?;
-        if excluded_relative.iter().any(|excluded| relative == excluded) {
+        if excluded_relative
+            .iter()
+            .any(|excluded| relative == excluded)
+        {
             continue;
         }
 
@@ -1999,7 +2010,6 @@ mod publication_tests {
     }
 }
 
-
 #[cfg(test)]
 mod split_install_image_tests {
     use super::{find_install_image, split_install_image_files};
@@ -2049,7 +2059,10 @@ mod split_install_image_tests {
         fs::write(directory.join("install3.swm"), b"part 3").unwrap();
 
         let error = split_install_image_files(&directory).unwrap_err();
-        assert!(matches!(error, IsoBuilderError::InvalidSplitInstallImageSet(_)));
+        assert!(matches!(
+            error,
+            IsoBuilderError::InvalidSplitInstallImageSet(_)
+        ));
         fs::remove_dir_all(directory).unwrap();
     }
 
