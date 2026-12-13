@@ -1121,11 +1121,16 @@ mod manifest_tests {
             dism_version: Some("10.0.26100.1".to_owned()),
             selected_images: vec![ManifestImage {
                 source_index: 4,
+                exported_index: 1,
                 name: "Windows 11 Pro".to_owned(),
                 description: Some("Windows 11 Pro".to_owned()),
                 architecture: Some("x64".to_owned()),
                 version: Some("10.0.26100".to_owned()),
                 languages: vec!["en-US".to_owned(), "ru-RU".to_owned()],
+                provisioned_appx_count: 12,
+                optional_features_count: 45,
+                driver_packages_count: 3,
+                servicing_packages_count: 180,
             }],
         }
     }
@@ -1138,6 +1143,8 @@ mod manifest_tests {
         assert!(serialized.contains("output_iso_sha256"));
         assert!(serialized.contains("oscdimg_version"));
         assert!(serialized.contains("dism_version"));
+        assert!(serialized.contains("inventory_file"));
+        assert!(serialized.contains("provisioned_appx_count"));
         assert!(serialized.contains("Windows 11 Pro"));
         assert!(!serialized.contains("C:\\Users\\"));
     }
