@@ -147,11 +147,15 @@ pub enum IsoBuilderError {
     OutputInsideWorkspace,
     #[error("рабочая папка не должна находиться на исходном ISO")]
     WorkspaceOnSourceImage,
-    #[error("Windows не создала короткое имя для пути загрузчика. Выберите рабочую папку без пробелов: {0}")]
+    #[error(
+        "Windows не создала короткое имя для пути загрузчика. Выберите рабочую папку без пробелов: {0}"
+    )]
     BootPathContainsSpaces(PathBuf),
     #[error("не удалось найти DISM.exe в Windows")]
     DismNotFound,
-    #[error("не удалось найти oscdimg.exe. Установите Windows ADK Deployment Tools или укажите путь к oscdimg.exe")]
+    #[error(
+        "не удалось найти oscdimg.exe. Установите Windows ADK Deployment Tools или укажите путь к oscdimg.exe"
+    )]
     OscdimgNotFound,
     #[error("не удалось определить букву диска смонтированного ISO")]
     MountedVolumeNotFound,
