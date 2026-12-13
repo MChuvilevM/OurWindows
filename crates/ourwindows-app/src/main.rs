@@ -752,6 +752,20 @@ impl OurWindowsApp {
                     "Редакций в install.wim: {}",
                     report.exported_images.len()
                 ));
+                ui.label(format!(
+                    "Инвентаризация: {}",
+                    report.inventory_path.display()
+                ));
+                for inventory in &report.inventories {
+                    ui.small(format!(
+                        "{}: Appx {}, компоненты {}, драйверы {}, пакеты {}",
+                        inventory.image_name,
+                        inventory.provisioned_appx_packages.len(),
+                        inventory.optional_features.len(),
+                        inventory.driver_packages.len(),
+                        inventory.servicing_packages.len()
+                    ));
+                }
                 ui.label(format!("Манифест: {}", report.manifest_path.display()));
                 ui.small(format!("SHA-256 исходника: {}", report.source_sha256));
                 ui.small(format!("SHA-256 результата: {}", report.output_sha256));
