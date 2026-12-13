@@ -1,8 +1,8 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GpuAdapterSnapshot {
     pub name: String,
-    pub is_primary: bool,
-    pub is_attached_to_desktop: bool,
+    pub is_primary: Option<bool>,
+    pub is_attached_to_desktop: Option<bool>,
     pub is_software: Option<bool>,
     pub vendor_id: Option<u32>,
     pub device_id: Option<u32>,
@@ -100,8 +100,8 @@ mod platform {
                 .into_iter()
                 .map(|adapter| GpuAdapterSnapshot {
                     name: adapter.name,
-                    is_primary: adapter.is_primary,
-                    is_attached_to_desktop: adapter.is_attached_to_desktop,
+                    is_primary: Some(adapter.is_primary),
+                    is_attached_to_desktop: Some(adapter.is_attached_to_desktop),
                     is_software: None,
                     vendor_id: None,
                     device_id: None,
@@ -121,9 +121,9 @@ mod platform {
 
                 GpuAdapterSnapshot {
                     name: adapter.name,
-                    is_primary: display_adapter.is_some_and(|display| display.is_primary),
+                    is_primary: display_adapter.map(|display| display.is_primary),
                     is_attached_to_desktop: display_adapter
-                        .is_some_and(|display| display.is_attached_to_desktop),
+                        .map(|display| display.is_attached_to_desktop),
                     is_software: Some(adapter.is_software),
                     vendor_id: Some(adapter.vendor_id),
                     device_id: Some(adapter.device_id),
