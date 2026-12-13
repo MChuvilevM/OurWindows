@@ -9,7 +9,6 @@ use thiserror::Error;
 
 use ourwindows_core::modules::{ModuleStatus, OurWindowsModule};
 
-mod platform;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PowerScheme {
