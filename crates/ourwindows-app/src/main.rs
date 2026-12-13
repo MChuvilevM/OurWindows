@@ -231,9 +231,7 @@ fn config_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
 
-    home.join(".config")
-        .join("ourwindows")
-        .join("config.toml")
+    home.join(".config").join("ourwindows").join("config.toml")
 }
 
 fn fact(ui: &mut egui::Ui, label: &str, value: &str) {
