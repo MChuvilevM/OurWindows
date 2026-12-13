@@ -1085,7 +1085,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
-            .last()
+            .next_back()
             .map(PathBuf::from);
 
         Ok(selected)
