@@ -445,14 +445,10 @@ impl OurWindowsApp {
     fn refresh_power_schemes(&mut self) {
         match list_power_schemes() {
             Ok(schemes) => {
-                if self.selected_power_scheme.as_ref().is_none_or(|selected| {
-                    !schemes.iter().any(|scheme| scheme.id == *selected)
-                }) {
-                    self.selected_power_scheme = schemes
-                        .iter()
-                        .find(|scheme| scheme.is_active)
-                        .map(|scheme| scheme.id.clone());
-                }
+                self.selected_power_scheme = schemes
+                    .iter()
+                    .find(|scheme| scheme.is_active)
+                    .map(|scheme| scheme.id.clone());
                 self.power_schemes = schemes;
                 self.power_engine_error = None;
             }
