@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Получить исходный код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Установить стабильный Rust
         uses: dtolnay/rust-toolchain@stable
