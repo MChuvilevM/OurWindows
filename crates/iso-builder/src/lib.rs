@@ -148,7 +148,9 @@ pub enum IsoBuilderError {
     OutputInsideWorkspace,
     #[error("рабочая папка не должна находиться на исходном ISO")]
     WorkspaceOnSourceImage,
-    #[error("недостаточно свободного места на {volume}: требуется около {required_bytes} байт, доступно {available_bytes} байт")]
+    #[error(
+        "недостаточно свободного места на {volume}: требуется около {required_bytes} байт, доступно {available_bytes} байт"
+    )]
     InsufficientDiskSpace {
         volume: PathBuf,
         required_bytes: u64,
