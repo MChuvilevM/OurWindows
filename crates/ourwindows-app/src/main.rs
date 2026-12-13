@@ -775,7 +775,7 @@ impl OurWindowsApp {
                 let should_send = if progress.stage == BuildStage::CopyingMedia {
                     let current = progress.completed.unwrap_or_default();
                     let finished = progress.completed == progress.total;
-                    progress.stage != last_stage
+                    Some(progress.stage) != last_stage
                         || current.saturating_sub(last_bytes) >= 64 * 1024 * 1024
                         || last_update.elapsed() >= std::time::Duration::from_secs(1)
                         || finished
