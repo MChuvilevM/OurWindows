@@ -1,7 +1,7 @@
 use std::{
     ffi::{OsStr, OsString},
-    fs,
-    io::ErrorKind,
+    fs::{self, OpenOptions},
+    io::{ErrorKind, Write},
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -11,6 +11,7 @@ use crate::{
     BuildProgress, BuildStage, InstallImageKind, IsoBuildPlan, IsoBuildReport, IsoBuilderError,
     IsoInspection, WindowsImageInfo, dism::parse_dism_image_info,
 };
+use serde::Serialize;
 
 const MOUNT_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
@@ -550,9 +551,68 @@ where
         ));
     }
 
-    // Сначала проверяем, что образ больше не смонтирован, затем публикуем
-    // файл атомарно и только если целевой путь по-прежнему свободен.
+    // Сначала отключаем временный образ, затем считаем хеши, создаём
+    // манифест в рабочей папке и только после этого публикуем ISO.
     output_mount.dismount()?;
+
+    report_progress(BuildProgress {
+        stage: BuildStage::Hashing,
+        message: "Вычисление SHA-256 исходного ISO".to_owned(),
+        completed: None,
+        total: None,
+    });
+    let source_sha256 = sha256_file(&source_iso)?;
+
+    report_progress(BuildProgress {
+        stage: BuildStage::Hashing,
+        message: "Вычисление SHA-256 итогового ISO".to_owned(),
+        completed: None,
+        total: None,
+    });
+    let output_sha256 = sha256_file(temporary_output.path())?;
+
+    report_progress(BuildProgress {
+        stage: BuildStage::Hashing,
+        message: "Сохранение манифеста сборки".to_owned(),
+        completed: None,
+        total: None,
+    });
+    let source_size_bytes = fs::metadata(&source_iso)?.len();
+    let manifest = IsoBuildManifest {
+        schema_version: 1,
+        generated_at_unix_seconds: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        source_iso_file: file_name_or_fallback(&source_iso, "source.iso"),
+        source_iso_size_bytes: source_size_bytes,
+        source_iso_sha256: source_sha256.clone(),
+        install_image_format: inspection.install_image_kind.extension().to_owned(),
+        output_iso_file: file_name_or_fallback(&plan.output_iso, "output.iso"),
+        output_iso_size_bytes: output_size_bytes,
+        output_iso_sha256: output_sha256.clone(),
+        volume_label: inspection.volume_label.clone(),
+        has_bios_boot: inspection.has_bios_boot,
+        has_uefi_boot: inspection.has_uefi_boot,
+        oscdimg_file: file_name_or_fallback(&oscdimg, "oscdimg.exe"),
+        oscdimg_version: file_version(&oscdimg),
+        dism_file: file_name_or_fallback(&dism.executable, "Dism.exe"),
+        dism_version: file_version(&dism.executable),
+        selected_images: selected_images
+            .iter()
+            .map(|image| ManifestImage {
+                source_index: image.index,
+                name: image.name.clone(),
+                description: image.description.clone(),
+                architecture: image.architecture.clone(),
+                version: image.version.clone(),
+                languages: image.languages.clone(),
+            })
+            .collect(),
+    };
+    let manifest_path = write_build_manifest(&workspace, &manifest)?;
+
+    // MoveFileW не заменяет уже существующий файл результата.
     temporary_output.commit()?;
 
     report_progress(BuildProgress {
@@ -570,6 +630,9 @@ where
         workspace_directory: workspace,
         exported_images,
         output_size_bytes,
+        manifest_path,
+        source_sha256,
+        output_sha256,
     })
 }
 
@@ -704,6 +767,155 @@ impl Drop for TemporaryIsoOutput {
         if !self.committed {
             let _ = fs::remove_file(&self.path);
         }
+    }
+}
+
+const SHA256_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$hash = Get-FileHash -LiteralPath $env:OURWINDOWS_ISO_PATH -Algorithm SHA256 -ErrorAction Stop
+[Console]::Out.WriteLine($hash.Hash)
+"#;
+
+const FILE_VERSION_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$item = Get-Item -LiteralPath $env:OURWINDOWS_ISO_PATH -ErrorAction Stop
+[Console]::Out.WriteLine($item.VersionInfo.FileVersion)
+"#;
+
+#[derive(Serialize)]
+struct IsoBuildManifest {
+    schema_version: u32,
+    generated_at_unix_seconds: u64,
+    source_iso_file: String,
+    source_iso_size_bytes: u64,
+    source_iso_sha256: String,
+    install_image_format: String,
+    output_iso_file: String,
+    output_iso_size_bytes: u64,
+    output_iso_sha256: String,
+    volume_label: Option<String>,
+    has_bios_boot: bool,
+    has_uefi_boot: bool,
+    oscdimg_file: String,
+    oscdimg_version: Option<String>,
+    dism_file: String,
+    dism_version: Option<String>,
+    selected_images: Vec<ManifestImage>,
+}
+
+#[derive(Serialize)]
+struct ManifestImage {
+    source_index: u32,
+    name: String,
+    description: Option<String>,
+    architecture: Option<String>,
+    version: Option<String>,
+    languages: Vec<String>,
+}
+
+fn file_name_or_fallback(path: &Path, fallback: &str) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+fn sha256_file(path: &Path) -> Result<String, IsoBuilderError> {
+    let output = run_powershell(SHA256_SCRIPT, path)?;
+    if !output.status.success() {
+        return Err(power_shell_error(output));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let hash = stdout
+        .lines()
+        .map(str::trim)
+        .rfind(|line| line.len() == 64 && line.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| IsoBuilderError::HashCalculationFailed(path.to_path_buf()))?;
+
+    Ok(hash.to_ascii_lowercase())
+}
+
+fn file_version(path: &Path) -> Option<String> {
+    let output = run_powershell(FILE_VERSION_SCRIPT, path).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+fn write_build_manifest(
+    workspace: &Path,
+    manifest: &IsoBuildManifest,
+) -> Result<PathBuf, IsoBuilderError> {
+    let contents = toml::to_string_pretty(manifest)
+        .map_err(|error| IsoBuilderError::ManifestSerialization(error.to_string()))?;
+    let manifest_path = workspace.join("build-manifest.toml");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&manifest_path)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    Ok(manifest_path)
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::{IsoBuildManifest, ManifestImage, file_name_or_fallback};
+    use std::path::Path;
+
+    fn sample_manifest() -> IsoBuildManifest {
+        IsoBuildManifest {
+            schema_version: 1,
+            generated_at_unix_seconds: 1_800_000_000,
+            source_iso_file: "Windows.iso".to_owned(),
+            source_iso_size_bytes: 10_000,
+            source_iso_sha256: "a".repeat(64),
+            install_image_format: "esd".to_owned(),
+            output_iso_file: "OurWindows.iso".to_owned(),
+            output_iso_size_bytes: 8_000,
+            output_iso_sha256: "b".repeat(64),
+            volume_label: Some("CCCOMA_X64FRE".to_owned()),
+            has_bios_boot: true,
+            has_uefi_boot: true,
+            oscdimg_file: "oscdimg.exe".to_owned(),
+            oscdimg_version: Some("10.0.26100.1".to_owned()),
+            dism_file: "Dism.exe".to_owned(),
+            dism_version: Some("10.0.26100.1".to_owned()),
+            selected_images: vec![ManifestImage {
+                source_index: 4,
+                name: "Windows 11 Pro".to_owned(),
+                description: Some("Windows 11 Pro".to_owned()),
+                architecture: Some("x64".to_owned()),
+                version: Some("10.0.26100".to_owned()),
+                languages: vec!["en-US".to_owned(), "ru-RU".to_owned()],
+            }],
+        }
+    }
+
+    #[test]
+    fn manifest_serializes_hashes_tools_and_selected_editions() {
+        let serialized = toml::to_string_pretty(&sample_manifest()).unwrap();
+
+        assert!(serialized.contains("source_iso_sha256"));
+        assert!(serialized.contains("output_iso_sha256"));
+        assert!(serialized.contains("oscdimg_version"));
+        assert!(serialized.contains("dism_version"));
+        assert!(serialized.contains("Windows 11 Pro"));
+        assert!(!serialized.contains("C:\\Users\\"));
+    }
+
+    #[test]
+    fn file_name_helper_does_not_expose_parent_directories() {
+        let file_name = file_name_or_fallback(Path::new(r"C:\Users\Alice\Windows.iso"), "fallback.iso");
+
+        assert_eq!(file_name, "Windows.iso");
     }
 }
 
