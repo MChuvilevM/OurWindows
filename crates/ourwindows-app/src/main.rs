@@ -504,7 +504,7 @@ impl OurWindowsApp {
                 } else {
                     ui.add_space(8.0);
                     ui.strong("Выберите образ, чтобы прочитать его редакции Windows");
-                    let columns = if ui.available_width() >= 760.0 { 2 } else { 1 };
+                    let columns: usize = if ui.available_width() >= 760.0 { 2 } else { 1 };
                     let gap = ui.spacing().item_spacing.x;
                     let card_width =
                         ((ui.available_width() - gap * (columns.saturating_sub(1) as f32))
