@@ -50,6 +50,8 @@ struct OurWindowsApp {
     iso_build_report: Option<IsoBuildReport>,
     iso_worker_rx: Option<Receiver<IsoWorkerMessage>>,
     iso_worker_running: bool,
+    auto_inspect_iso: bool,
+    close_after_elevation: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -153,13 +155,23 @@ impl Default for OurWindowsApp {
             iso_build_report: None,
             iso_worker_rx: None,
             iso_worker_running: false,
+            auto_inspect_iso: false,
+            close_after_elevation: false,
         }
     }
 }
 
 impl eframe::App for OurWindowsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.auto_inspect_iso {
+            self.auto_inspect_iso = false;
+            self.start_iso_inspection();
+        }
         self.poll_iso_worker();
+        if self.close_after_elevation {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         let refresh_interval = self.config.refresh_interval_seconds.clamp(1, 60);
         if self.refreshed_at.elapsed() >= std::time::Duration::from_secs(refresh_interval) {
             self.snapshot = self.system_monitor.collect_snapshot();
@@ -569,101 +581,81 @@ impl OurWindowsApp {
         ui.add_space(12.0);
 
         ui.label("Исходный ISO Windows");
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.iso_source_path)
-                    .hint_text(r"C:\ISO\Windows.iso")
-                    .desired_width(f32::INFINITY),
-            );
-            if ui
-                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
-                .clicked()
-            {
-                self.start_iso_picker(IsoPickerKind::SourceIso);
-            }
-        });
+        if iso_path_picker_row(
+            ui,
+            &mut self.iso_source_path,
+            r"C:\ISO\Windows.iso",
+            "Обзор...",
+            96.0,
+            !self.iso_worker_running,
+        ) {
+            self.start_iso_picker(IsoPickerKind::SourceIso);
+        }
 
         ui.label("Рабочая папка (должна быть пустой)");
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.iso_workspace_path)
-                    .hint_text(r"D:\OurWindowsWork")
-                    .desired_width(f32::INFINITY),
-            );
-            if ui
-                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
-                .clicked()
-            {
-                self.start_iso_picker(IsoPickerKind::Workspace);
-            }
-        });
+        if iso_path_picker_row(
+            ui,
+            &mut self.iso_workspace_path,
+            r"D:\OurWindowsWork",
+            "Обзор...",
+            96.0,
+            !self.iso_worker_running,
+        ) {
+            self.start_iso_picker(IsoPickerKind::Workspace);
+        }
 
         ui.label("Путь итогового ISO");
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.iso_output_path)
-                    .hint_text(r"D:\OurWindows-Custom.iso")
-                    .desired_width(f32::INFINITY),
-            );
-            if ui
-                .add_enabled(
-                    !self.iso_worker_running,
-                    egui::Button::new("Сохранить как..."),
-                )
-                .clicked()
-            {
-                self.start_iso_picker(IsoPickerKind::OutputIso);
-            }
-        });
+        if iso_path_picker_row(
+            ui,
+            &mut self.iso_output_path,
+            r"D:\OurWindows-Custom.iso",
+            "Сохранить как...",
+            144.0,
+            !self.iso_worker_running,
+        ) {
+            self.start_iso_picker(IsoPickerKind::OutputIso);
+        }
 
         ui.label("oscdimg.exe (Windows ADK, можно оставить пустым для автопоиска)");
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.iso_oscdimg_path)
-                    .hint_text("Автоматический поиск в Windows ADK")
-                    .desired_width(f32::INFINITY),
-            );
-            if ui
-                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
-                .clicked()
-            {
-                self.start_iso_picker(IsoPickerKind::Oscdimg);
-            }
-        });
+        if iso_path_picker_row(
+            ui,
+            &mut self.iso_oscdimg_path,
+            "Автоматический поиск в Windows ADK",
+            "Обзор...",
+            96.0,
+            !self.iso_worker_running,
+        ) {
+            self.start_iso_picker(IsoPickerKind::Oscdimg);
+        }
 
         ui.label("Папка с INF-драйверами (необязательно)");
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.iso_driver_directory)
-                    .hint_text(r"C:\Drivers")
-                    .desired_width(f32::INFINITY),
-            );
-            if ui
-                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
-                .clicked()
-            {
-                self.start_iso_picker(IsoPickerKind::DriverDirectory);
-            }
-        });
+        if iso_path_picker_row(
+            ui,
+            &mut self.iso_driver_directory,
+            r"C:\Drivers",
+            "Обзор...",
+            96.0,
+            !self.iso_worker_running,
+        ) {
+            self.start_iso_picker(IsoPickerKind::DriverDirectory);
+        }
         ui.small("Будут обработаны INF-пакеты во всех подпапках. DISM проверяет применимость и подпись; неподписанные x64-драйверы не форсируются. Рекурсивный импорт может увеличить WIM, поэтому выбирайте только нужный набор.");
         ui.small("Одна папка INF-драйверов применяется к выбранным редакциям install.wim и ко всем индексам sources/boot.wim (Windows Setup/WinPE). DISM проверяет применимость и подпись для каждого образа.");
 
         ui.add_space(8.0);
         ui.label("Манифест CAB/MSU-обновлений (необязательно)");
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.iso_update_manifest)
-                    .hint_text(r"C:\Updates\updates.toml")
-                    .desired_width(f32::INFINITY),
-            );
-            if ui
-                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
-                .clicked()
-            {
-                self.start_iso_picker(IsoPickerKind::UpdateManifest);
-            }
-        });
+        if iso_path_picker_row(
+            ui,
+            &mut self.iso_update_manifest,
+            r"C:\Updates\updates.toml",
+            "Обзор...",
+            96.0,
+            !self.iso_worker_running,
+        ) {
+            self.start_iso_picker(IsoPickerKind::UpdateManifest);
+        }
         ui.small("Пакеты перечисляются в TOML-манифесте в явном порядке; для каждого обязателен SHA-256. Поддерживаются только CAB/MSU. DISM не выполняет полный анализ зависимостей: проверьте prerequisites, архитектуру и порядок по инструкциям Microsoft.");
+        ui.small("Чтобы системные диалоги открывались в RustyFiles, включите в RustyFiles: Settings → Advanced → Open/Save dialogs.");
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -896,12 +888,87 @@ impl OurWindowsApp {
         });
     }
 
+    fn write_elevated_inspection_request(&self) -> Result<PathBuf, String> {
+        const HEADER: &str = "OURWINDOWS_ISO_INSPECTION_V1";
+        let values = [
+            &self.iso_source_path,
+            &self.iso_workspace_path,
+            &self.iso_output_path,
+            &self.iso_oscdimg_path,
+            &self.iso_driver_directory,
+            &self.iso_update_manifest,
+        ];
+
+        if values
+            .iter()
+            .any(|value| value.contains('\r') || value.contains('\n'))
+        {
+            return Err("пути не должны содержать символы новой строки".to_owned());
+        }
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let request_file = std::env::temp_dir().join(format!(
+            "ourwindows-iso-inspect-{}-{nonce}.txt",
+            std::process::id()
+        ));
+
+        let mut contents = HEADER.to_owned();
+        for value in values {
+            contents.push('\n');
+            contents.push_str(value);
+        }
+        std::fs::write(&request_file, contents).map_err(|error| error.to_string())?;
+        Ok(request_file)
+    }
+
     fn start_iso_inspection(&mut self) {
         if self.iso_worker_running {
             return;
         }
 
         let source_iso = PathBuf::from(self.iso_source_path.trim());
+
+        #[cfg(windows)]
+        {
+            let mut elevation_available = false;
+            match is_process_elevated() {
+                Ok(true) => elevation_available = true,
+                Ok(false) => match self.write_elevated_inspection_request() {
+                    Ok(request_file) => match relaunch_elevated_for_inspection(&request_file) {
+                        Ok(()) => {
+                            self.iso_status_message = Some(
+                                "Запущена копия OurWindows с правами администратора. Подтвердите запрос UAC.".to_owned(),
+                            );
+                            self.close_after_elevation = true;
+                        }
+                        Err(error) => {
+                            let _ = std::fs::remove_file(&request_file);
+                            self.iso_status_message = Some(format!(
+                                "Для DISM нужны права администратора. Не удалось запросить повышение прав: {error}"
+                            ));
+                        }
+                    },
+                    Err(error) => {
+                        self.iso_status_message = Some(format!(
+                            "Не удалось сохранить выбранные пути перед запросом UAC: {error}"
+                        ));
+                    }
+                },
+                Err(error) => {
+                    self.iso_status_message = Some(format!(
+                        "Не удалось проверить права администратора перед запуском DISM: {error}"
+                    ));
+                }
+            }
+
+            if !elevation_available || self.close_after_elevation {
+                return;
+            }
+        }
+
         let (sender, receiver) = mpsc::channel();
         self.iso_worker_rx = Some(receiver);
         self.iso_worker_running = true;
@@ -1136,6 +1203,147 @@ fn config_path() -> PathBuf {
     home.join(".config").join("ourwindows").join("config.toml")
 }
 
+fn startup_iso_request_argument() -> Option<PathBuf> {
+    let mut arguments = std::env::args_os().skip(1);
+    while let Some(argument) = arguments.next() {
+        if argument == std::ffi::OsStr::new("--iso-startup-request") {
+            return arguments.next().map(PathBuf::from);
+        }
+    }
+    None
+}
+
+fn read_iso_startup_request(request_file: &std::path::Path) -> Result<[String; 6], String> {
+    const HEADER: &str = "OURWINDOWS_ISO_INSPECTION_V1";
+    let contents = std::fs::read_to_string(request_file).map_err(|error| error.to_string())?;
+    let _ = std::fs::remove_file(request_file);
+
+    let mut lines = contents.split('\n');
+    if lines.next() != Some(HEADER) {
+        return Err("неверный формат файла восстановления параметров".to_owned());
+    }
+
+    let mut values = Vec::with_capacity(6);
+    for _ in 0..6 {
+        values.push(
+            lines
+                .next()
+                .ok_or_else(|| "файл восстановления содержит не все поля".to_owned())?
+                .to_owned(),
+        );
+    }
+
+    if lines.next().is_some() {
+        return Err("файл восстановления содержит лишние данные".to_owned());
+    }
+
+    values
+        .try_into()
+        .map_err(|_| "не удалось восстановить параметры сборки".to_owned())
+}
+
+#[cfg(windows)]
+fn is_process_elevated() -> Result<bool, String> {
+    const SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+[Security.Principal.WindowsPrincipal]::new(
+    [Security.Principal.WindowsIdentity]::GetCurrent()
+).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+"#;
+
+    let output = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            SCRIPT,
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .trim()
+        .to_owned());
+    }
+
+    match String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(format!("неожиданный ответ проверки прав: {other}")),
+    }
+}
+
+#[cfg(windows)]
+fn relaunch_elevated_for_inspection(request_file: &std::path::Path) -> Result<(), String> {
+    const SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$arguments = '--iso-startup-request "' + $env:OURWINDOWS_REQUEST_FILE + '"'
+$workingDirectory = Split-Path -Parent $env:OURWINDOWS_APP_EXE
+Start-Process -FilePath $env:OURWINDOWS_APP_EXE -ArgumentList $arguments -WorkingDirectory $workingDirectory -Verb RunAs | Out-Null
+"#;
+
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let output = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            SCRIPT,
+        ])
+        .env("OURWINDOWS_APP_EXE", executable)
+        .env("OURWINDOWS_REQUEST_FILE", request_file)
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .trim()
+        .to_owned())
+    }
+}
+
+fn iso_path_picker_row(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    hint: &str,
+    button_label: &str,
+    button_width: f32,
+    enabled: bool,
+) -> bool {
+    let field_width =
+        (ui.available_width() - button_width - ui.spacing().item_spacing.x).max(140.0);
+
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            [field_width, ui.spacing().interact_size.y],
+            egui::TextEdit::singleline(value).hint_text(hint),
+        );
+        ui.add_enabled(
+            enabled,
+            egui::Button::new(button_label)
+                .min_size(egui::vec2(button_width, ui.spacing().interact_size.y)),
+        )
+        .clicked()
+    })
+    .inner
+}
+
 fn run_iso_picker(kind: IsoPickerKind) -> Result<Option<PathBuf>, String> {
     #[cfg(windows)]
     {
@@ -1302,9 +1510,34 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
+    let startup_request = startup_iso_request_argument();
+
     eframe::run_native(
         "OurWindows",
         options,
-        Box::new(|_cc| Ok(Box::new(OurWindowsApp::default()))),
+        Box::new(move |_cc| {
+            let mut app = OurWindowsApp::default();
+            if let Some(request_file) = startup_request {
+                match read_iso_startup_request(&request_file) {
+                    Ok([source_iso, workspace, output, oscdimg, drivers, updates]) => {
+                        app.iso_source_path = source_iso;
+                        app.iso_workspace_path = workspace;
+                        app.iso_output_path = output;
+                        app.iso_oscdimg_path = oscdimg;
+                        app.iso_driver_directory = drivers;
+                        app.iso_update_manifest = updates;
+                        app.page = Page::IsoBuilder;
+                        app.auto_inspect_iso = true;
+                    }
+                    Err(error) => {
+                        app.page = Page::IsoBuilder;
+                        app.iso_status_message = Some(format!(
+                            "Не удалось восстановить параметры после запроса UAC: {error}"
+                        ));
+                    }
+                }
+            }
+            Ok(Box::new(app))
+        }),
     )
 }
