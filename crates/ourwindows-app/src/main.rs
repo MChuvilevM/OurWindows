@@ -1179,7 +1179,13 @@ $ErrorActionPreference = 'Stop'
 "#;
 
     let output = std::process::Command::new("powershell.exe")
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            SCRIPT,
+        ])
         .output()
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
@@ -1192,7 +1198,11 @@ $ErrorActionPreference = 'Stop'
         .to_owned());
     }
 
-    match String::from_utf8_lossy(&output.stdout).trim().to_ascii_lowercase().as_str() {
+    match String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "true" => Ok(true),
         "false" => Ok(false),
         other => Err(format!("неожиданный ответ проверки прав: {other}")),
@@ -1210,7 +1220,13 @@ Start-Process -FilePath $env:OURWINDOWS_APP_EXE -ArgumentList $arguments -Workin
 
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let output = std::process::Command::new("powershell.exe")
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            SCRIPT,
+        ])
         .env("OURWINDOWS_APP_EXE", executable)
         .env("OURWINDOWS_SOURCE_ISO", source_iso)
         .output()
@@ -1247,10 +1263,8 @@ fn iso_path_picker_row(
         );
         ui.add_enabled(
             enabled,
-            egui::Button::new(button_label).min_size(egui::vec2(
-                button_width,
-                ui.spacing().interact_size.y,
-            )),
+            egui::Button::new(button_label)
+                .min_size(egui::vec2(button_width, ui.spacing().interact_size.y)),
         )
         .clicked()
     })
