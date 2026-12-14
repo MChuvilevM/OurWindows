@@ -1,11 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod gpu_info;
+mod iso_discovery;
 mod system_info;
 
 use eframe::egui;
 use iso_builder::{
     APPX_REMOVAL_OPTIONS, BuildProgress, BuildStage, IsoBuildPlan, IsoBuildReport, IsoInspection,
     WINDOWS_FEATURE_OPTIONS, build_iso, find_oscdimg, inspect_iso,
+};
+use iso_discovery::{
+    DiscoveryEvent, DiscoverySummary, DriveKind, IsoCandidate, ScanRoot, discover_iso_images,
 };
 use ourwindows_core::config::AppConfig;
 use performance_engine::{
@@ -14,7 +18,11 @@ use performance_engine::{
 };
 use std::{
     path::PathBuf,
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
     time::Instant,
 };
@@ -52,6 +60,15 @@ struct OurWindowsApp {
     iso_worker_running: bool,
     auto_inspect_iso: bool,
     close_after_elevation: bool,
+    iso_candidates: Vec<IsoCandidate>,
+    iso_discovery_roots: Vec<ScanRoot>,
+    iso_discovery_rx: Option<Receiver<DiscoveryEvent>>,
+    iso_discovery_cancel: Arc<AtomicBool>,
+    iso_discovery_running: bool,
+    iso_discovery_started: bool,
+    iso_discovery_filter: String,
+    iso_discovery_summary: Option<DiscoverySummary>,
+    iso_discovery_progress: Option<(PathBuf, u64, u64, u64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -157,6 +174,15 @@ impl Default for OurWindowsApp {
             iso_worker_running: false,
             auto_inspect_iso: false,
             close_after_elevation: false,
+            iso_candidates: Vec::new(),
+            iso_discovery_roots: Vec::new(),
+            iso_discovery_rx: None,
+            iso_discovery_cancel: Arc::new(AtomicBool::new(false)),
+            iso_discovery_running: false,
+            iso_discovery_started: false,
+            iso_discovery_filter: String::new(),
+            iso_discovery_summary: None,
+            iso_discovery_progress: None,
         }
     }
 }
@@ -168,9 +194,13 @@ impl eframe::App for OurWindowsApp {
             self.start_iso_inspection();
         }
         self.poll_iso_worker();
+        self.poll_iso_discovery();
         if self.close_after_elevation {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
+        }
+        if self.page == Page::IsoBuilder && !self.iso_discovery_started {
+            self.start_iso_discovery();
         }
         let refresh_interval = self.config.refresh_interval_seconds.clamp(1, 60);
         if self.refreshed_at.elapsed() >= std::time::Duration::from_secs(refresh_interval) {
@@ -206,6 +236,9 @@ impl eframe::App for OurWindowsApp {
                 ] {
                     if ui.selectable_label(self.page == page, title).clicked() {
                         self.page = page;
+                        if page == Page::IsoBuilder {
+                            self.start_iso_discovery();
+                        }
                     }
                 }
 
@@ -237,6 +270,358 @@ impl eframe::App for OurWindowsApp {
 }
 
 impl OurWindowsApp {
+    fn start_iso_discovery(&mut self) {
+        if self.iso_discovery_running {
+            return;
+        }
+
+        self.iso_discovery_cancel.store(false, Ordering::Relaxed);
+        self.iso_discovery_started = true;
+        self.iso_candidates.clear();
+        self.iso_discovery_roots.clear();
+        self.iso_discovery_summary = None;
+        self.iso_discovery_progress = None;
+
+        let (sender, receiver) = mpsc::channel();
+        self.iso_discovery_rx = Some(receiver);
+        self.iso_discovery_running = true;
+
+        let cancel = Arc::clone(&self.iso_discovery_cancel);
+        thread::spawn(move || {
+            discover_iso_images(&cancel, |event| {
+                let _ = sender.send(event);
+            });
+        });
+    }
+
+    fn cancel_iso_discovery(&mut self) {
+        self.iso_discovery_cancel.store(true, Ordering::Relaxed);
+    }
+
+    fn poll_iso_discovery(&mut self) {
+        let mut events = Vec::new();
+        let mut disconnected = false;
+
+        if let Some(receiver) = self.iso_discovery_rx.as_ref() {
+            loop {
+                match receiver.try_recv() {
+                    Ok(event) => events.push(event),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        for event in events {
+            match event {
+                DiscoveryEvent::Started { roots } => {
+                    self.iso_discovery_roots = roots;
+                }
+                DiscoveryEvent::Found(candidate) => {
+                    self.iso_candidates.push(candidate);
+                }
+                DiscoveryEvent::Progress {
+                    current_root,
+                    directories_scanned,
+                    entries_checked,
+                    inaccessible_entries,
+                } => {
+                    self.iso_discovery_progress = Some((
+                        current_root,
+                        directories_scanned,
+                        entries_checked,
+                        inaccessible_entries,
+                    ));
+                }
+                DiscoveryEvent::Completed(summary) => {
+                    self.iso_candidates.sort_by(|left, right| {
+                        left.drive_kind
+                            .sort_order()
+                            .cmp(&right.drive_kind.sort_order())
+                            .then_with(|| left.path.file_name().cmp(&right.path.file_name()))
+                            .then_with(|| left.path.cmp(&right.path))
+                    });
+                    self.iso_discovery_summary = Some(summary);
+                    self.iso_discovery_running = false;
+                }
+            }
+        }
+
+        if disconnected && self.iso_discovery_running {
+            self.iso_discovery_running = false;
+        }
+
+        if !self.iso_discovery_running {
+            self.iso_discovery_rx = None;
+        }
+    }
+
+    fn show_iso_discovery_panel(&mut self, ui: &mut egui::Ui) {
+        let dark_mode = ui.visuals().dark_mode;
+        let panel_fill = if dark_mode {
+            egui::Color32::from_rgb(30, 35, 47)
+        } else {
+            egui::Color32::from_rgb(235, 241, 250)
+        };
+        let panel_stroke = if dark_mode {
+            egui::Color32::from_rgb(66, 82, 112)
+        } else {
+            egui::Color32::from_rgb(170, 190, 220)
+        };
+        let mut selected_path = None;
+
+        egui::Frame::group(ui.style())
+            .fill(panel_fill)
+            .stroke(egui::Stroke::new(1.0, panel_stroke))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("Найденные образы ISO");
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if self.iso_discovery_running {
+                                if ui.button("Остановить").clicked() {
+                                    self.cancel_iso_discovery();
+                                }
+                                ui.spinner();
+                            } else if ui.button("Обновить поиск").clicked() {
+                                self.start_iso_discovery();
+                            }
+                        },
+                    );
+                });
+
+                ui.label("Автоматически ищем ISO на локальных и съёмных дисках. Сканирование идёт в фоне и не блокирует окно.");
+                ui.add_space(6.0);
+
+                if !self.iso_discovery_roots.is_empty() {
+                    let roots = self
+                        .iso_discovery_roots
+                        .iter()
+                        .map(|root| {
+                            format!(
+                                "{} {}",
+                                root.path.display(),
+                                match root.kind {
+                                    DriveKind::Fixed => "ПК",
+                                    DriveKind::Removable => "съёмный",
+                                }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("  •  ");
+                    ui.small(format!("Проверяем диски: {roots}"));
+                }
+
+                if let Some((root, directories, entries, inaccessible)) =
+                    &self.iso_discovery_progress
+                {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(86, 190, 150),
+                            "СКАНИРОВАНИЕ",
+                        );
+                        ui.label(format!("Сейчас: {}", root.display()));
+                        ui.label(format!("Папок: {directories}"));
+                        ui.label(format!("Элементов: {entries}"));
+                        if *inaccessible > 0 {
+                            ui.label(format!("Недоступно: {inaccessible}"));
+                        }
+                    });
+                }
+
+                if let Some(summary) = &self.iso_discovery_summary {
+                    let status = if summary.cancelled {
+                        "Поиск остановлен"
+                    } else {
+                        "Поиск завершён"
+                    };
+                    ui.small(format!(
+                        "{status} • дисков: {}/{} • ISO: {} • папок: {} • элементов: {} • недоступно: {}",
+                        summary.roots_scanned,
+                        summary.roots_total,
+                        summary.iso_found,
+                        summary.directories_scanned,
+                        summary.entries_checked,
+                        summary.inaccessible_entries
+                    ));
+                } else if self.iso_discovery_running {
+                    ui.small(format!(
+                        "Найдено образов на данный момент: {}",
+                        self.iso_candidates.len()
+                    ));
+                } else if !self.iso_discovery_started {
+                    ui.small("Поиск начнётся автоматически, когда вы откроете раздел «Сборка ISO».");
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label("Фильтр");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.iso_discovery_filter)
+                            .desired_width(280.0)
+                            .hint_text("Имя файла, диск или папка"),
+                    );
+                    ui.label(format!("Всего: {}", self.iso_candidates.len()));
+                });
+
+                let query = self.iso_discovery_filter.trim().to_lowercase();
+                let filtered = self
+                    .iso_candidates
+                    .iter()
+                    .filter(|candidate| {
+                        query.is_empty()
+                            || candidate
+                                .path
+                                .to_string_lossy()
+                                .to_lowercase()
+                                .contains(&query)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+
+                if filtered.is_empty() {
+                    if self.iso_discovery_running {
+                        ui.add_space(8.0);
+                        ui.label("Просматриваем диски. Найденные образы появятся здесь автоматически...");
+                    } else if !query.is_empty() && !self.iso_candidates.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label("По этому фильтру ничего не найдено.");
+                    } else if let Some(summary) = &self.iso_discovery_summary {
+                        ui.add_space(8.0);
+                        if summary.roots_total == 0 {
+                            ui.label("Не удалось обнаружить подключённые локальные или съёмные диски.");
+                        } else {
+                            ui.label("ISO-файлы на подключённых локальных и съёмных дисках не найдены.");
+                        }
+                    } else {
+                        ui.add_space(8.0);
+                        ui.label("Здесь появятся найденные ISO-образы.");
+                    }
+                } else {
+                    ui.add_space(8.0);
+                    ui.strong("Выберите образ, чтобы прочитать его редакции Windows");
+                    let columns: usize = if ui.available_width() >= 760.0 { 2 } else { 1 };
+                    let gap = ui.spacing().item_spacing.x;
+                    let card_width =
+                        ((ui.available_width() - gap * (columns.saturating_sub(1) as f32))
+                            / columns as f32)
+                            .max(240.0);
+
+                    egui::Grid::new("discovered_iso_cards")
+                        .num_columns(columns)
+                        .spacing([gap, 10.0])
+                        .show(ui, |ui| {
+                            for (index, candidate) in filtered.iter().enumerate() {
+                                let accent = match candidate.drive_kind {
+                                    DriveKind::Fixed => {
+                                        egui::Color32::from_rgb(83, 151, 242)
+                                    }
+                                    DriveKind::Removable => {
+                                        egui::Color32::from_rgb(48, 190, 154)
+                                    }
+                                };
+                                let current_path = candidate.path.to_string_lossy();
+                                let is_selected = self
+                                    .iso_source_path
+                                    .eq_ignore_ascii_case(current_path.as_ref());
+                                let card_fill = if dark_mode {
+                                    match candidate.drive_kind {
+                                        DriveKind::Fixed => {
+                                            egui::Color32::from_rgb(37, 47, 65)
+                                        }
+                                        DriveKind::Removable => {
+                                            egui::Color32::from_rgb(32, 53, 49)
+                                        }
+                                    }
+                                } else {
+                                    match candidate.drive_kind {
+                                        DriveKind::Fixed => {
+                                            egui::Color32::from_rgb(239, 245, 255)
+                                        }
+                                        DriveKind::Removable => {
+                                            egui::Color32::from_rgb(235, 249, 244)
+                                        }
+                                    }
+                                };
+                                let file_name = candidate
+                                    .path
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| "ISO-образ".to_owned());
+
+                                egui::Frame::group(ui.style())
+                                    .fill(card_fill)
+                                    .stroke(egui::Stroke::new(
+                                        if is_selected { 2.0 } else { 1.0 },
+                                        accent,
+                                    ))
+                                    .show(ui, |card| {
+                                        card.set_min_width(card_width - 12.0);
+                                        card.set_max_width(card_width - 12.0);
+                                        card.horizontal(|card| {
+                                            let source_label = match candidate.drive_kind {
+                                                DriveKind::Fixed => "ЛОКАЛЬНЫЙ ДИСК",
+                                                DriveKind::Removable => "СЪЁМНЫЙ ДИСК",
+                                            };
+                                            card.colored_label(accent, source_label);
+                                            card.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |card| {
+                                                    card.strong(format_size(candidate.size_bytes));
+                                                },
+                                            );
+                                        });
+                                        card.add_space(3.0);
+                                        card.strong(file_name);
+                                        card.add(
+                                            egui::Label::new(candidate.path.display().to_string())
+                                                .wrap(),
+                                        );
+                                        card.small(format!(
+                                            "{} • {}",
+                                            candidate.drive_root.display(),
+                                            candidate.drive_kind.label()
+                                        ));
+                                        if let Some(modified) = candidate.modified
+                                            && let Ok(age) =
+                                                std::time::SystemTime::now().duration_since(modified)
+                                        {
+                                            card.small(format!(
+                                                "Изменён: {} дн. назад",
+                                                age.as_secs() / 86_400
+                                            ));
+                                        }
+                                        if is_selected {
+                                            card.colored_label(accent, "Сейчас выбран");
+                                        }
+                                        card.add_space(4.0);
+                                        if card.button("Выбрать и проверить").clicked() {
+                                            selected_path = Some(candidate.path.clone());
+                                        }
+                                    });
+
+                                if (index + 1) % columns == 0 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                }
+            });
+
+        if let Some(path) = selected_path {
+            self.iso_source_path = path.to_string_lossy().into_owned();
+            self.iso_inspection = None;
+            self.iso_selected_image_indices.clear();
+            self.iso_appx_removal_families.clear();
+            self.iso_feature_disable_names.clear();
+            self.start_iso_inspection();
+        }
+    }
+
     fn show_overview(&self, ui: &mut egui::Ui) {
         ui.heading("Сведения о компьютере");
         ui.label(format!(
@@ -578,6 +963,8 @@ impl OurWindowsApp {
     fn show_iso_builder(&mut self, ui: &mut egui::Ui) {
         ui.heading("Создание установочного ISO");
         ui.label("Исходный ISO не изменяется. Рабочая копия создаётся отдельно, а выбранные редакции экспортируются в новый install.wim.");
+        ui.add_space(8.0);
+        self.show_iso_discovery_panel(ui);
         ui.add_space(12.0);
 
         ui.label("Исходный ISO Windows");
