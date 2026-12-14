@@ -4,12 +4,12 @@ mod iso_discovery;
 mod system_info;
 
 use eframe::egui;
-use iso_discovery::{
-    DiscoveryEvent, DiscoverySummary, DriveKind, IsoCandidate, ScanRoot, discover_iso_images,
-};
 use iso_builder::{
     APPX_REMOVAL_OPTIONS, BuildProgress, BuildStage, IsoBuildPlan, IsoBuildReport, IsoInspection,
     WINDOWS_FEATURE_OPTIONS, build_iso, find_oscdimg, inspect_iso,
+};
+use iso_discovery::{
+    DiscoveryEvent, DiscoverySummary, DriveKind, IsoCandidate, ScanRoot, discover_iso_images,
 };
 use ourwindows_core::config::AppConfig;
 use performance_engine::{
