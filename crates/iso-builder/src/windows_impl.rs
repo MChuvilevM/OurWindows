@@ -675,6 +675,46 @@ fn add_driver_packages_to_image(
     Ok(added)
 }
 
+
+
+#[derive(Serialize)]
+struct BootWimImageManifest {
+    index: u32,
+    name: String,
+    added_driver_packages: Vec<String>,
+}
+
+fn add_driver_packages_to_boot_wim(
+    dism: &DismClient,
+    boot_wim: &Path,
+    driver_directory: &Path,
+    workspace: &Path,
+) -> Result<Vec<BootWimImageManifest>, IsoBuilderError> {
+    let images = dism.get_images(boot_wim)?;
+    if images.is_empty() {
+        return Err(IsoBuilderError::NoWindowsImages);
+    }
+
+    let servicing_workspace = workspace.join("boot-wim-servicing");
+    fs::create_dir(&servicing_workspace)?;
+    let mut results = Vec::with_capacity(images.len());
+    for image in images {
+        let added_driver_packages = add_driver_packages_to_image(
+            dism,
+            boot_wim,
+            &image,
+            driver_directory,
+            &servicing_workspace,
+        )?;
+        results.push(BootWimImageManifest {
+            index: image.index,
+            name: image.name,
+            added_driver_packages,
+        });
+    }
+    Ok(results)
+}
+
 fn validate_optional_feature_selection(names: &[String]) -> Result<(), IsoBuilderError> {
     let mut seen = std::collections::HashSet::new();
     for name in names {
@@ -1341,6 +1381,31 @@ where
         }
     }
 
+    let boot_wim_added_driver_packages = if let Some(driver_source) = &driver_source {
+        report_progress(BuildProgress {
+            stage: BuildStage::Servicing,
+            message: "Интеграция INF-драйверов в boot.wim для Windows Setup/WinPE".to_owned(),
+            completed: Some(0),
+            total: None,
+        });
+        let boot_wim = media_directory.join("sources").join("boot.wim");
+        let added = add_driver_packages_to_boot_wim(
+            &dism,
+            &boot_wim,
+            &driver_source.path,
+            &workspace,
+        )?;
+        report_progress(BuildProgress {
+            stage: BuildStage::Servicing,
+            message: format!("Обслуживание boot.wim завершено: {} индексов", added.len()),
+            completed: Some(added.len() as u64),
+            total: Some(added.len() as u64),
+        });
+        added
+    } else {
+        Vec::new()
+    };
+
     // С исходным ISO больше не работаем. Освобождаем его до offline inventory,
     // сохраняя пользовательские ранее смонтированные образы.
     mounted.dismount()?;
@@ -1501,7 +1566,7 @@ where
     }
 
     let manifest = IsoBuildManifest {
-        schema_version: 3,
+        schema_version: 4,
         generated_at_unix_seconds: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -1528,6 +1593,7 @@ where
             .as_ref()
             .map(|source| source.inf_count)
             .unwrap_or_default(),
+        boot_wim_images: boot_wim_added_driver_packages,
         selected_images: manifest_images,
     };
     let manifest_path = write_build_manifest(&workspace, &manifest)?;
@@ -1725,6 +1791,7 @@ struct IsoBuildManifest {
     inventory_file: String,
     driver_source_directory: Option<String>,
     driver_inf_count: u64,
+    boot_wim_images: Vec<BootWimImageManifest>,
     selected_images: Vec<ManifestImage>,
 }
 
@@ -1800,7 +1867,7 @@ fn write_build_manifest(
 
 #[cfg(test)]
 mod manifest_tests {
-    use super::{IsoBuildManifest, ManifestImage, file_name_or_fallback};
+    use super::{BootWimImageManifest, IsoBuildManifest, ManifestImage, file_name_or_fallback};
     use std::path::Path;
 
     fn sample_manifest() -> IsoBuildManifest {
@@ -1824,6 +1891,11 @@ mod manifest_tests {
             inventory_file: "image-inventory.toml".to_owned(),
             driver_source_directory: Some("Drivers".to_owned()),
             driver_inf_count: 2,
+            boot_wim_images: vec![BootWimImageManifest {
+                index: 2,
+                name: "Microsoft Windows Setup (x64)".to_owned(),
+                added_driver_packages: vec!["oem0.inf".to_owned()],
+            }],
             selected_images: vec![ManifestImage {
                 source_index: 4,
                 exported_index: 1,
@@ -1856,6 +1928,9 @@ mod manifest_tests {
         assert!(serialized.contains("disabled_optional_feature_count = 3"));
         assert!(serialized.contains("added_driver_package_count = 1"));
         assert!(serialized.contains("driver_inf_count = 2"));
+        assert!(serialized.contains("boot_wim_images"));
+        assert!(serialized.contains("Microsoft Windows Setup (x64)"));
+        assert!(serialized.contains("oem0.inf"));
         assert!(serialized.contains("Windows 11 Pro"));
         assert!(!serialized.contains("C:\\Users\\"));
     }

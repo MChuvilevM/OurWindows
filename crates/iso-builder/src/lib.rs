@@ -87,7 +87,7 @@ pub struct IsoBuildPlan {
     pub remove_provisioned_appx_families: Vec<String>,
     /// Имена компонентов Windows из allowlist, которые нужно отключить без удаления payload.
     pub disable_optional_features: Vec<String>,
-    /// Папка с INF-пакетами драйверов для выбранных редакций install.wim.
+    /// Папка с INF-пакетами драйверов для install.wim и всех индексов boot.wim.
     pub driver_directory: Option<PathBuf>,
     /// Отдельная рабочая папка. Она должна отсутствовать или быть пустой.
     pub workspace_directory: PathBuf,
