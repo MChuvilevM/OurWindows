@@ -2987,3 +2987,67 @@ mod split_install_image_tests {
         fs::remove_dir_all(directory).unwrap();
     }
 }
+
+#[cfg(test)]
+mod driver_directory_tests {
+    use super::{IsoBuilderError, inspect_driver_directory};
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temporary_directory() -> PathBuf {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "ourwindows-driver-scan-{}-{timestamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn scans_nested_inf_files_case_insensitively_and_counts_payload_bytes() {
+        let root = temporary_directory();
+        let nested = root.join("vendor").join("network");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(root.join("README.txt"), b"docs").unwrap();
+        fs::write(nested.join("net.INF"), b"inf").unwrap();
+        fs::write(nested.join("net.sys"), b"driver").unwrap();
+
+        let inspected = inspect_driver_directory(&root).unwrap();
+
+        assert_eq!(inspected.inf_count, 1);
+        assert_eq!(inspected.total_bytes, 13);
+        assert_eq!(inspected.path, root.canonicalize().unwrap());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_directory_without_inf_files() {
+        let root = temporary_directory();
+        fs::write(root.join("driver.sys"), b"binary").unwrap();
+
+        let error = inspect_driver_directory(&root).unwrap_err();
+
+        assert!(matches!(error, IsoBuilderError::NoDriverInfFiles(_)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_missing_driver_directory() {
+        let root = temporary_directory();
+        let missing = root.join("missing");
+
+        let error = inspect_driver_directory(&missing).unwrap_err();
+
+        assert!(matches!(error, IsoBuilderError::InvalidDriverDirectory(_)));
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
