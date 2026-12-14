@@ -72,7 +72,9 @@ pub struct DiscoverySummary {
 
 #[derive(Clone, Debug)]
 pub enum DiscoveryEvent {
-    Started { roots: Vec<ScanRoot> },
+    Started {
+        roots: Vec<ScanRoot>,
+    },
     Found(IsoCandidate),
     Progress {
         current_root: PathBuf,
@@ -197,8 +199,7 @@ fn scan_root<F>(
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {
-                    summary.inaccessible_entries =
-                        summary.inaccessible_entries.saturating_add(1);
+                    summary.inaccessible_entries = summary.inaccessible_entries.saturating_add(1);
                     continue;
                 }
             };
@@ -208,8 +209,7 @@ fn scan_root<F>(
             let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) => metadata,
                 Err(_) => {
-                    summary.inaccessible_entries =
-                        summary.inaccessible_entries.saturating_add(1);
+                    summary.inaccessible_entries = summary.inaccessible_entries.saturating_add(1);
                     continue;
                 }
             };
@@ -317,7 +317,9 @@ mod tests {
     #[test]
     fn skips_windows_managed_directories() {
         assert!(should_skip_directory(OsStr::new("$RECYCLE.BIN")));
-        assert!(should_skip_directory(OsStr::new("System Volume Information")));
+        assert!(should_skip_directory(OsStr::new(
+            "System Volume Information"
+        )));
         assert!(should_skip_directory(OsStr::new("$Extend")));
         assert!(!should_skip_directory(OsStr::new("Downloads")));
     }
@@ -352,12 +354,16 @@ mod tests {
         assert_eq!(summary.iso_found, 2);
         assert_eq!(found.len(), 2);
         assert!(found.iter().any(|item| {
-            item.path.file_name().is_some_and(|name| name == "Windows 11.iso")
+            item.path
+                .file_name()
+                .is_some_and(|name| name == "Windows 11.iso")
                 && item.size_bytes == 13
                 && item.drive_kind == DriveKind::Fixed
         }));
         assert!(!found.iter().any(|item| {
-            item.path.file_name().is_some_and(|name| name == "hidden.iso")
+            item.path
+                .file_name()
+                .is_some_and(|name| name == "hidden.iso")
         }));
 
         fs::remove_dir_all(root_path).unwrap();

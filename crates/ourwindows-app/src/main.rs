@@ -4,6 +4,9 @@ mod iso_discovery;
 mod system_info;
 
 use eframe::egui;
+use iso_discovery::{
+    DiscoveryEvent, DiscoverySummary, DriveKind, IsoCandidate, ScanRoot, discover_iso_images,
+};
 use iso_builder::{
     APPX_REMOVAL_OPTIONS, BuildProgress, BuildStage, IsoBuildPlan, IsoBuildReport, IsoInspection,
     WINDOWS_FEATURE_OPTIONS, build_iso, find_oscdimg, inspect_iso,
@@ -22,9 +25,6 @@ use std::{
     },
     thread,
     time::Instant,
-};
-use iso_discovery::{
-    DiscoveryEvent, DiscoverySummary, DriveKind, IsoCandidate, ScanRoot, discover_iso_images,
 };
 use system_info::{SystemMonitor, SystemSnapshot};
 
@@ -341,11 +341,7 @@ impl OurWindowsApp {
                         left.drive_kind
                             .sort_order()
                             .cmp(&right.drive_kind.sort_order())
-                            .then_with(|| {
-                                left.path
-                                    .file_name()
-                                    .cmp(&right.path.file_name())
-                            })
+                            .then_with(|| left.path.file_name().cmp(&right.path.file_name()))
                             .then_with(|| left.path.cmp(&right.path))
                     });
                     self.iso_discovery_summary = Some(summary);
