@@ -1,0 +1,16 @@
+# Шаблон CAB/MSU-манифеста OurWindows.
+# Порядок записей — порядок применения DISM.
+# Замените пути, метки и SHA-256 на данные своих пакетов.
+# Пути считаются относительно этого файла и должны оставаться внутри его каталога.
+
+schema_version = 1
+
+[[packages]]
+label = "Пример SSU или checkpoint prerequisite"
+path = "packages/servicing-stack.cab"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[[packages]]
+label = "Пример целевого cumulative update"
+path = "packages/cumulative-update.msu"
+sha256 = "1111111111111111111111111111111111111111111111111111111111111111"

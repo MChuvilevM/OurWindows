@@ -11,3 +11,4 @@ sysinfo.workspace = true
 windows.workspace = true
 ourwindows-core = { path = "../ourwindows-core" }
 performance-engine = { path = "../performance-engine" }
+iso-builder = { path = "../iso-builder" }
