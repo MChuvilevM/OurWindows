@@ -676,7 +676,6 @@ fn add_driver_packages_to_image(
 }
 
 
-
 #[derive(Serialize)]
 struct BootWimImageManifest {
     index: u32,
@@ -1194,6 +1193,14 @@ where
     let dism = DismClient::discover()?;
     let (inspection, source_install_image) = inspect_mounted_iso(&mounted, &dism)?;
     validate_selected_images(&inspection.images, &plan.selected_image_indices)?;
+    let boot_image_count = if driver_source.is_some() {
+        dism.get_images(&mounted.root.join("sources").join("boot.wim"))?.len() as u64
+    } else {
+        0
+    };
+    if driver_source.is_some() && boot_image_count == 0 {
+        return Err(IsoBuilderError::NoWindowsImages);
+    }
 
     let workspace = prepare_workspace(&plan.workspace_directory)?;
     let mounted_root = mounted.root.canonicalize()?;
@@ -1246,7 +1253,7 @@ where
         install_image_bytes,
         inspection.install_image_kind,
         driver_source_bytes,
-        plan.selected_image_indices.len() as u64,
+        (plan.selected_image_indices.len() as u64).saturating_add(boot_image_count),
     )?;
     report_progress(BuildProgress {
         stage: BuildStage::CheckingSpace,
@@ -2065,7 +2072,7 @@ fn estimate_space_requirements(
     install_image_bytes: u64,
     kind: InstallImageKind,
     driver_source_bytes: u64,
-    selected_image_count: u64,
+    driver_target_image_count: u64,
 ) -> SpaceEstimate {
     // ESD обычно сильнее сжат, поэтому закладываем больший запас при
     // преобразовании в WIM. Для WIM также используем запас на реэкспорт.
@@ -2079,7 +2086,7 @@ fn estimate_space_requirements(
     // package count and shared payload files.
     let estimated_driver_bytes = driver_source_bytes
         .saturating_mul(2)
-        .saturating_mul(selected_image_count.max(1));
+        .saturating_mul(driver_target_image_count.max(1));
 
     SpaceEstimate {
         workspace_bytes: media_bytes
@@ -2177,14 +2184,14 @@ fn ensure_disk_space(
     install_image_bytes: u64,
     kind: InstallImageKind,
     driver_source_bytes: u64,
-    selected_image_count: u64,
+    driver_target_image_count: u64,
 ) -> Result<SpaceEstimate, IsoBuilderError> {
     let estimate = estimate_space_requirements(
         media_bytes,
         install_image_bytes,
         kind,
         driver_source_bytes,
-        selected_image_count,
+        driver_target_image_count,
     );
     let workspace_space = query_volume_space(workspace)?;
     let output_space = query_volume_space(output_parent)?;
