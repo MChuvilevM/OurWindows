@@ -12,7 +12,10 @@ use crate::{
     IsoBuildPlan, IsoBuildReport, IsoBuilderError, IsoInspection, WINDOWS_FEATURE_OPTIONS,
     WindowsImageInfo,
     dism::parse_dism_image_info,
-    inventory::{parse_image_inventory, parse_optional_features, parse_provisioned_appx_packages},
+    inventory::{
+        parse_driver_packages, parse_image_inventory, parse_optional_features,
+        parse_provisioned_appx_packages,
+    },
 };
 use serde::Serialize;
 
@@ -311,6 +314,33 @@ impl DismClient {
         Ok(())
     }
 
+    fn get_driver_packages(
+        &self,
+        mount_directory: &Path,
+    ) -> Result<Vec<crate::WindowsDriverInventory>, IsoBuilderError> {
+        let output = self.run(vec![
+            path_argument("/Image:", mount_directory),
+            OsString::from("/Get-Drivers"),
+            OsString::from("/All"),
+            OsString::from("/Format:List"),
+        ])?;
+        Ok(parse_driver_packages(&output))
+    }
+
+    fn add_driver_packages(
+        &self,
+        mount_directory: &Path,
+        driver_directory: &Path,
+    ) -> Result<(), IsoBuilderError> {
+        self.run(vec![
+            path_argument("/Image:", mount_directory),
+            OsString::from("/Add-Driver"),
+            path_argument("/Driver:", driver_directory),
+            OsString::from("/Recurse"),
+        ])?;
+        Ok(())
+    }
+
     fn read_image_inventory(
         &self,
         mount_directory: &Path,
@@ -539,6 +569,108 @@ fn validate_appx_removal_selection(families: &[String]) -> Result<(), IsoBuilder
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Debug)]
+struct DriverDirectoryInfo {
+    path: PathBuf,
+    inf_count: u64,
+    total_bytes: u64,
+}
+
+fn inspect_driver_directory(path: &Path) -> Result<DriverDirectoryInfo, IsoBuilderError> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| IsoBuilderError::InvalidDriverDirectory(path.to_path_buf()))?;
+    if !canonical.is_dir() {
+        return Err(IsoBuilderError::InvalidDriverDirectory(canonical));
+    }
+
+    let (inf_count, total_bytes) = scan_driver_directory(&canonical)?;
+    if inf_count == 0 {
+        return Err(IsoBuilderError::NoDriverInfFiles(canonical));
+    }
+
+    Ok(DriverDirectoryInfo {
+        path: canonical,
+        inf_count,
+        total_bytes,
+    })
+}
+
+fn scan_driver_directory(directory: &Path) -> Result<(u64, u64), IsoBuilderError> {
+    let mut inf_count = 0u64;
+    let mut total_bytes = 0u64;
+
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            return Err(IsoBuilderError::DriverDirectoryContainsSymlink(path));
+        }
+        if file_type.is_dir() {
+            let (nested_inf_count, nested_bytes) = scan_driver_directory(&path)?;
+            inf_count = inf_count.saturating_add(nested_inf_count);
+            total_bytes = total_bytes.saturating_add(nested_bytes);
+        } else if file_type.is_file() {
+            total_bytes = total_bytes.saturating_add(entry.metadata()?.len());
+            if path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("inf"))
+            {
+                inf_count = inf_count.saturating_add(1);
+            }
+        }
+    }
+
+    Ok((inf_count, total_bytes))
+}
+
+fn newly_added_driver_packages(
+    before: &[crate::WindowsDriverInventory],
+    after: &[crate::WindowsDriverInventory],
+) -> Vec<String> {
+    let existing = before
+        .iter()
+        .map(|driver| driver.published_name.to_ascii_lowercase())
+        .collect::<std::collections::HashSet<_>>();
+    let mut added = after
+        .iter()
+        .filter(|driver| !existing.contains(&driver.published_name.to_ascii_lowercase()))
+        .map(|driver| driver.published_name.clone())
+        .collect::<Vec<_>>();
+    added.sort_unstable_by_key(|name| name.to_ascii_lowercase());
+    added.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+    added
+}
+
+fn add_driver_packages_to_image(
+    dism: &DismClient,
+    wim_file: &Path,
+    exported_image: &WindowsImageInfo,
+    driver_directory: &Path,
+    workspace: &Path,
+) -> Result<Vec<String>, IsoBuilderError> {
+    let mount_directory =
+        workspace.join(format!("driver-servicing-mount-{}", exported_image.index));
+    let mut mounted =
+        MountedWim::mount_for_servicing(dism, wim_file, exported_image.index, mount_directory)?;
+
+    let before = dism.get_driver_packages(mounted.path())?;
+    dism.add_driver_packages(mounted.path(), driver_directory)?;
+    mounted.commit()?;
+
+    // Читаем состояние уже зафиксированного WIM.
+    let verification_directory =
+        workspace.join(format!("driver-verification-mount-{}", exported_image.index));
+    let mut verification_mount =
+        MountedWim::mount(dism, wim_file, exported_image.index, verification_directory)?;
+    let after = dism.get_driver_packages(verification_mount.path())?;
+    let added = newly_added_driver_packages(&before, &after);
+    verification_mount.dismount()?;
+
+    Ok(added)
 }
 
 fn validate_optional_feature_selection(names: &[String]) -> Result<(), IsoBuilderError> {
@@ -991,6 +1123,11 @@ where
     }
     validate_appx_removal_selection(&plan.remove_provisioned_appx_families)?;
     validate_optional_feature_selection(&plan.disable_optional_features)?;
+    let driver_source = plan
+        .driver_directory
+        .as_deref()
+        .map(inspect_driver_directory)
+        .transpose()?;
     validate_output_path(&plan.output_iso)?;
     let oscdimg = plan
         .oscdimg_path
@@ -1024,6 +1161,14 @@ where
     if canonical_output.starts_with(&workspace) {
         return Err(IsoBuilderError::OutputInsideWorkspace);
     }
+    if let Some(driver_source) = &driver_source
+        && (driver_source.path.starts_with(&workspace)
+            || workspace.starts_with(&driver_source.path))
+    {
+        return Err(IsoBuilderError::DriverDirectoryOverlapsWorkspace(
+            driver_source.path.clone(),
+        ));
+    }
 
     let excluded_relative = source_install_image
         .files
@@ -1048,12 +1193,18 @@ where
         completed: None,
         total: None,
     });
+    let driver_source_bytes = driver_source
+        .as_ref()
+        .map(|source| source.total_bytes)
+        .unwrap_or_default();
     let estimate = ensure_disk_space(
         &workspace,
         &output_parent,
         media_bytes,
         install_image_bytes,
         inspection.install_image_kind,
+        driver_source_bytes,
+        plan.selected_image_indices.len() as u64,
     )?;
     report_progress(BuildProgress {
         stage: BuildStage::CheckingSpace,
@@ -1127,8 +1278,10 @@ where
 
     let mut removed_appx_by_image = std::collections::BTreeMap::new();
     let mut disabled_features_by_image = std::collections::BTreeMap::new();
+    let mut added_drivers_by_image = std::collections::BTreeMap::new();
     if !plan.remove_provisioned_appx_families.is_empty()
         || !plan.disable_optional_features.is_empty()
+        || driver_source.is_some()
     {
         report_progress(BuildProgress {
             stage: BuildStage::Servicing,
@@ -1163,6 +1316,19 @@ where
                 )?
             };
             disabled_features_by_image.insert(exported_image.index, disabled);
+
+            let added_drivers = if let Some(driver_source) = &driver_source {
+                add_driver_packages_to_image(
+                    &dism,
+                    &destination_wim,
+                    exported_image,
+                    &driver_source.path,
+                    &workspace,
+                )?
+            } else {
+                Vec::new()
+            };
+            added_drivers_by_image.insert(exported_image.index, added_drivers);
 
             report_progress(BuildProgress {
                 stage: BuildStage::Servicing,
@@ -1208,6 +1374,9 @@ where
             .remove(&exported_image.index)
             .unwrap_or_default();
         inventory.disabled_optional_features = disabled_features_by_image
+            .remove(&exported_image.index)
+            .unwrap_or_default();
+        inventory.added_driver_packages = added_drivers_by_image
             .remove(&exported_image.index)
             .unwrap_or_default();
         report_progress(BuildProgress {
@@ -1325,11 +1494,12 @@ where
             servicing_packages_count: inventory.servicing_packages.len(),
             removed_provisioned_appx_count: inventory.removed_provisioned_appx_packages.len(),
             disabled_optional_feature_count: inventory.disabled_optional_features.len(),
+            added_driver_package_count: inventory.added_driver_packages.len(),
         });
     }
 
     let manifest = IsoBuildManifest {
-        schema_version: 2,
+        schema_version: 3,
         generated_at_unix_seconds: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -1349,6 +1519,13 @@ where
         dism_file: file_name_or_fallback(&dism.executable, "Dism.exe"),
         dism_version: file_version(&dism.executable),
         inventory_file: file_name_or_fallback(&inventory_path, "image-inventory.toml"),
+        driver_source_directory: driver_source
+            .as_ref()
+            .map(|source| file_name_or_fallback(&source.path, "drivers")),
+        driver_inf_count: driver_source
+            .as_ref()
+            .map(|source| source.inf_count)
+            .unwrap_or_default(),
         selected_images: manifest_images,
     };
     let manifest_path = write_build_manifest(&workspace, &manifest)?;
@@ -1544,6 +1721,8 @@ struct IsoBuildManifest {
     dism_file: String,
     dism_version: Option<String>,
     inventory_file: String,
+    driver_source_directory: Option<String>,
+    driver_inf_count: u64,
     selected_images: Vec<ManifestImage>,
 }
 
@@ -1562,6 +1741,7 @@ struct ManifestImage {
     servicing_packages_count: usize,
     removed_provisioned_appx_count: usize,
     disabled_optional_feature_count: usize,
+    added_driver_package_count: usize,
 }
 
 fn file_name_or_fallback(path: &Path, fallback: &str) -> String {
@@ -1623,7 +1803,7 @@ mod manifest_tests {
 
     fn sample_manifest() -> IsoBuildManifest {
         IsoBuildManifest {
-            schema_version: 2,
+            schema_version: 3,
             generated_at_unix_seconds: 1_800_000_000,
             source_iso_file: "Windows.iso".to_owned(),
             source_iso_size_bytes: 10_000,
@@ -1640,6 +1820,8 @@ mod manifest_tests {
             dism_file: "Dism.exe".to_owned(),
             dism_version: Some("10.0.26100.1".to_owned()),
             inventory_file: "image-inventory.toml".to_owned(),
+            driver_source_directory: Some("Drivers".to_owned()),
+            driver_inf_count: 2,
             selected_images: vec![ManifestImage {
                 source_index: 4,
                 exported_index: 1,
@@ -1654,6 +1836,7 @@ mod manifest_tests {
                 servicing_packages_count: 180,
                 removed_provisioned_appx_count: 2,
                 disabled_optional_feature_count: 3,
+                added_driver_package_count: 1,
             }],
         }
     }
@@ -1669,6 +1852,8 @@ mod manifest_tests {
         assert!(serialized.contains("inventory_file"));
         assert!(serialized.contains("provisioned_appx_count"));
         assert!(serialized.contains("disabled_optional_feature_count = 3"));
+        assert!(serialized.contains("added_driver_package_count = 1"));
+        assert!(serialized.contains("driver_inf_count = 2"));
         assert!(serialized.contains("Windows 11 Pro"));
         assert!(!serialized.contains("C:\\Users\\"));
     }
@@ -1802,6 +1987,8 @@ fn estimate_space_requirements(
     media_bytes: u64,
     install_image_bytes: u64,
     kind: InstallImageKind,
+    driver_source_bytes: u64,
+    selected_image_count: u64,
 ) -> SpaceEstimate {
     // ESD обычно сильнее сжат, поэтому закладываем больший запас при
     // преобразовании в WIM. Для WIM также используем запас на реэкспорт.
@@ -1810,13 +1997,21 @@ fn estimate_space_requirements(
         InstallImageKind::Esd => 3,
     };
     let estimated_wim_bytes = install_image_bytes.saturating_mul(export_multiplier);
+    // Driver payload is expanded into the offline driver store. Reserve a
+    // conservative allowance per selected edition; actual growth depends on
+    // package count and shared payload files.
+    let estimated_driver_bytes = driver_source_bytes
+        .saturating_mul(2)
+        .saturating_mul(selected_image_count.max(1));
 
     SpaceEstimate {
         workspace_bytes: media_bytes
             .saturating_add(estimated_wim_bytes)
+            .saturating_add(estimated_driver_bytes)
             .saturating_add(GIB / 2),
         output_bytes: media_bytes
             .saturating_add(estimated_wim_bytes)
+            .saturating_add(estimated_driver_bytes)
             .saturating_add(GIB / 4),
     }
 }
@@ -1904,8 +2099,16 @@ fn ensure_disk_space(
     media_bytes: u64,
     install_image_bytes: u64,
     kind: InstallImageKind,
+    driver_source_bytes: u64,
+    selected_image_count: u64,
 ) -> Result<SpaceEstimate, IsoBuilderError> {
-    let estimate = estimate_space_requirements(media_bytes, install_image_bytes, kind);
+    let estimate = estimate_space_requirements(
+        media_bytes,
+        install_image_bytes,
+        kind,
+        driver_source_bytes,
+        selected_image_count,
+    );
     let workspace_space = query_volume_space(workspace)?;
     let output_space = query_volume_space(output_parent)?;
 
@@ -2099,6 +2302,23 @@ mod optional_feature_tests {
     }
 
     #[test]
+    fn driver_delta_contains_only_new_published_names() {
+        let driver = |published_name: &str| crate::WindowsDriverInventory {
+            published_name: published_name.to_owned(),
+            original_file_name: None,
+            inbox: Some("No".to_owned()),
+            class_name: None,
+            provider_name: None,
+            date: None,
+            version: None,
+        };
+        let before = vec![driver("oem0.inf")];
+        let after = vec![driver("oem0.inf"), driver("oem1.inf")];
+
+        assert_eq!(newly_added_driver_packages(&before, &after), ["oem1.inf"]);
+    }
+
+    #[test]
     fn selection_only_accepts_known_unique_features() {
         let name = WINDOWS_FEATURE_OPTIONS[0].feature_name.to_owned();
         assert!(validate_optional_feature_selection(std::slice::from_ref(&name)).is_ok());
@@ -2130,6 +2350,8 @@ mod disk_space_tests {
             4 * 1024 * 1024 * 1024,
             5 * 1024 * 1024 * 1024,
             InstallImageKind::Wim,
+            0,
+            1,
         );
 
         assert!(estimate.workspace_bytes > 4 * 1024 * 1024 * 1024);
@@ -2139,16 +2361,33 @@ mod disk_space_tests {
 
     #[test]
     fn esd_export_reserves_more_space_than_wim_export() {
-        let wim = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim);
-        let esd = estimate_space_requirements(1_000, 1_000, InstallImageKind::Esd);
+        let wim = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 1);
+        let esd = estimate_space_requirements(1_000, 1_000, InstallImageKind::Esd, 0, 1);
 
         assert!(esd.workspace_bytes > wim.workspace_bytes);
         assert!(esd.output_bytes > wim.output_bytes);
     }
 
     #[test]
+    fn driver_source_reserves_space_for_selected_editions() {
+        let no_drivers =
+            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 1);
+        let with_drivers =
+            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 500, 2);
+
+        assert!(with_drivers.workspace_bytes > no_drivers.workspace_bytes);
+        assert!(with_drivers.output_bytes > no_drivers.output_bytes);
+    }
+
+    #[test]
     fn space_estimation_saturates_instead_of_overflowing() {
-        let estimate = estimate_space_requirements(u64::MAX, u64::MAX, InstallImageKind::Esd);
+        let estimate = estimate_space_requirements(
+            u64::MAX,
+            u64::MAX,
+            InstallImageKind::Esd,
+            u64::MAX,
+            u64::MAX,
+        );
 
         assert_eq!(estimate.workspace_bytes, u64::MAX);
         assert_eq!(estimate.output_bytes, u64::MAX);

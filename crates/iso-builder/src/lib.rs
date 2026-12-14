@@ -87,6 +87,8 @@ pub struct IsoBuildPlan {
     pub remove_provisioned_appx_families: Vec<String>,
     /// Имена компонентов Windows из allowlist, которые нужно отключить без удаления payload.
     pub disable_optional_features: Vec<String>,
+    /// Папка с INF-пакетами драйверов для выбранных редакций install.wim.
+    pub driver_directory: Option<PathBuf>,
     /// Отдельная рабочая папка. Она должна отсутствовать или быть пустой.
     pub workspace_directory: PathBuf,
     /// Путь итогового ISO. Существующие файлы не перезаписываются.
@@ -164,6 +166,8 @@ pub struct ImageInventory {
     pub removed_provisioned_appx_packages: Vec<String>,
     /// Имена компонентов Windows, отключённых при текущей сборке.
     pub disabled_optional_features: Vec<String>,
+    /// Published Name новых драйверов, добавленных при текущей сборке.
+    pub added_driver_packages: Vec<String>,
     pub optional_features: Vec<OptionalFeatureInventory>,
     pub driver_packages: Vec<WindowsDriverInventory>,
     pub servicing_packages: Vec<ServicingPackageInventory>,
@@ -326,6 +330,14 @@ pub enum IsoBuilderError {
     UnknownOptionalFeature(String),
     #[error("компонент Windows выбран несколько раз: {0}")]
     DuplicateOptionalFeature(String),
+    #[error("папка с драйверами не найдена или недоступна: {0}")]
+    InvalidDriverDirectory(PathBuf),
+    #[error("в папке не найдено ни одного INF-пакета драйверов: {0}")]
+    NoDriverInfFiles(PathBuf),
+    #[error("папка с драйверами пересекается с рабочей папкой сборки: {0}")]
+    DriverDirectoryOverlapsWorkspace(PathBuf),
+    #[error("папка драйверов содержит символическую ссылку, обработка запрещена: {0}")]
+    DriverDirectoryContainsSymlink(PathBuf),
     #[error("индекс редакции указан несколько раз: {0}")]
     DuplicateImageIndex(u32),
     #[error("редакция с индексом {0} отсутствует в исходном образе")]

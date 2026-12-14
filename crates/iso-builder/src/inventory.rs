@@ -82,6 +82,23 @@ pub(crate) fn parse_optional_features(feature_output: &str) -> Vec<OptionalFeatu
         .collect()
 }
 
+pub(crate) fn parse_driver_packages(driver_output: &str) -> Vec<WindowsDriverInventory> {
+    parse_records(driver_output, "publishedname")
+        .into_iter()
+        .filter_map(|record| {
+            Some(WindowsDriverInventory {
+                published_name: field(&record, "publishedname")?,
+                original_file_name: field(&record, "originalfilename"),
+                inbox: field(&record, "inbox"),
+                class_name: field(&record, "classname"),
+                provider_name: field(&record, "providername"),
+                date: field(&record, "date"),
+                version: field(&record, "version"),
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn parse_image_inventory(
     source_index: u32,
     exported_index: u32,
@@ -95,20 +112,7 @@ pub(crate) fn parse_image_inventory(
 
     let optional_features = parse_optional_features(feature_output);
 
-    let driver_packages = parse_records(driver_output, "publishedname")
-        .into_iter()
-        .filter_map(|record| {
-            Some(WindowsDriverInventory {
-                published_name: field(&record, "publishedname")?,
-                original_file_name: field(&record, "originalfilename"),
-                inbox: field(&record, "inbox"),
-                class_name: field(&record, "classname"),
-                provider_name: field(&record, "providername"),
-                date: field(&record, "date"),
-                version: field(&record, "version"),
-            })
-        })
-        .collect();
+    let driver_packages = parse_driver_packages(driver_output);
 
     let servicing_packages = parse_records(package_output, "packageidentity")
         .into_iter()
@@ -129,6 +133,7 @@ pub(crate) fn parse_image_inventory(
         provisioned_appx_packages,
         removed_provisioned_appx_packages: Vec::new(),
         disabled_optional_features: Vec::new(),
+        added_driver_packages: Vec::new(),
         optional_features,
         driver_packages,
         servicing_packages,
@@ -137,7 +142,10 @@ pub(crate) fn parse_image_inventory(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_image_inventory, parse_optional_features, parse_provisioned_appx_packages};
+    use super::{
+        parse_driver_packages, parse_image_inventory, parse_optional_features,
+        parse_provisioned_appx_packages,
+    };
 
     #[test]
     fn parses_all_inventory_categories() {
@@ -231,6 +239,18 @@ Release Type : Language Pack
             inventory.servicing_packages[1].state.as_deref(),
             Some("Staged")
         );
+    }
+
+    #[test]
+    fn parses_driver_package_details() {
+        let output = "Published Name : oem12.inf\nOriginal File Name : network.inf\nInbox : No\nClass Name : Net\nProvider Name : Example\nDate : 01/01/2026\nVersion : 1.2.3.4";
+        let drivers = parse_driver_packages(output);
+
+        assert_eq!(drivers.len(), 1);
+        assert_eq!(drivers[0].published_name, "oem12.inf");
+        assert_eq!(drivers[0].original_file_name.as_deref(), Some("network.inf"));
+        assert_eq!(drivers[0].inbox.as_deref(), Some("No"));
+        assert_eq!(drivers[0].provider_name.as_deref(), Some("Example"));
     }
 
     #[test]

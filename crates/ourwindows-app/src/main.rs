@@ -43,6 +43,7 @@ struct OurWindowsApp {
     iso_selected_image_indices: Vec<u32>,
     iso_appx_removal_families: Vec<String>,
     iso_feature_disable_names: Vec<String>,
+    iso_driver_directory: String,
     iso_status_message: Option<String>,
     iso_progress: Option<BuildProgress>,
     iso_build_report: Option<IsoBuildReport>,
@@ -73,6 +74,7 @@ enum IsoPickerKind {
     Workspace,
     OutputIso,
     Oscdimg,
+    DriverDirectory,
 }
 
 enum IsoWorkerMessage {
@@ -142,6 +144,7 @@ impl Default for OurWindowsApp {
             iso_selected_image_indices: Vec::new(),
             iso_appx_removal_families: Vec::new(),
             iso_feature_disable_names: Vec::new(),
+            iso_driver_directory: String::new(),
             iso_status_message: None,
             iso_progress: None,
             iso_build_report: None,
@@ -625,6 +628,23 @@ impl OurWindowsApp {
             }
         });
 
+        ui.label("Папка с INF-драйверами (необязательно)");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.iso_driver_directory)
+                    .hint_text(r"C:\Drivers")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui
+                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
+                .clicked()
+            {
+                self.start_iso_picker(IsoPickerKind::DriverDirectory);
+            }
+        });
+        ui.small("Будут обработаны INF-пакеты во всех подпапках. DISM проверяет применимость и подпись; неподписанные x64-драйверы не форсируются. Рекурсивный импорт может увеличить WIM, поэтому выбирайте только нужный набор.");
+        ui.small("Драйверы добавляются в выбранные редакции install.wim. Драйверы для среды установки boot.wim/WinPE пока не затрагиваются.");
+
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui
@@ -817,13 +837,14 @@ impl OurWindowsApp {
                 ));
                 for inventory in &report.inventories {
                     ui.small(format!(
-                        "{}: Appx {}, удалено Appx {}, компонентов {}, отключено компонентов {}, драйверов {}, пакетов {}",
+                        "{}: Appx {}, удалено Appx {}, компонентов {}, отключено компонентов {}, драйверов {}, добавлено драйверов {}, пакетов {}",
                         inventory.image_name,
                         inventory.provisioned_appx_packages.len(),
                         inventory.removed_provisioned_appx_packages.len(),
                         inventory.optional_features.len(),
                         inventory.disabled_optional_features.len(),
                         inventory.driver_packages.len(),
+                        inventory.added_driver_packages.len(),
                         inventory.servicing_packages.len()
                     ));
                 }
@@ -836,7 +857,7 @@ impl OurWindowsApp {
         ui.add_space(16.0);
         ui.separator();
         ui.small("Требуется Windows и DISM. Для создания загрузочного ISO нужен oscdimg.exe из Windows ADK (Deployment Tools). На диске должно быть достаточно места для копии установочных файлов, нового WIM и итогового ISO.");
-        ui.small("Appx удаляются только из provisioning в копии install.wim. Компоненты Windows отключаются только по явному выбору, без удаления payload. Исходный ISO не меняется.");
+        ui.small("Appx удаляются только из provisioning в копии install.wim. Компоненты Windows отключаются только по явному выбору, без удаления payload. Драйверы добавляются только из выбранной INF-папки. Исходный ISO не меняется.");
     }
 
     fn start_iso_picker(&mut self, kind: IsoPickerKind) {
@@ -893,6 +914,11 @@ impl OurWindowsApp {
             selected_image_indices: self.iso_selected_image_indices.clone(),
             remove_provisioned_appx_families: self.iso_appx_removal_families.clone(),
             disable_optional_features: self.iso_feature_disable_names.clone(),
+            driver_directory: if self.iso_driver_directory.trim().is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(self.iso_driver_directory.trim()))
+            },
             workspace_directory: PathBuf::from(self.iso_workspace_path.trim()),
             output_iso: PathBuf::from(self.iso_output_path.trim()),
             oscdimg_path: if self.iso_oscdimg_path.trim().is_empty() {
@@ -973,6 +999,7 @@ impl OurWindowsApp {
                         IsoPickerKind::Workspace => self.iso_workspace_path = selected_path,
                         IsoPickerKind::OutputIso => self.iso_output_path = selected_path,
                         IsoPickerKind::Oscdimg => self.iso_oscdimg_path = selected_path,
+                        IsoPickerKind::DriverDirectory => self.iso_driver_directory = selected_path,
                     }
                     self.iso_status_message = Some("Путь выбран.".to_owned());
                     self.iso_worker_running = false;
@@ -1138,6 +1165,18 @@ $dialog.FileName = 'oscdimg.exe'
 $dialog.Multiselect = $false
 if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     [Console]::Out.WriteLine($dialog.FileName)
+}
+"#
+            }
+            IsoPickerKind::DriverDirectory => {
+                r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = 'Выберите папку с INF-пакетами драйверов'
+$dialog.ShowNewFolderButton = $false
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::Out.WriteLine($dialog.SelectedPath)
 }
 "#
             }
