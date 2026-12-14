@@ -2429,11 +2429,11 @@ fn estimate_space_requirements(input: SpaceEstimateInput) -> SpaceEstimate {
     // package count and shared payload files.
     let estimated_driver_bytes = driver_source_bytes
         .saturating_mul(2)
-        .saturating_mul(driver_target_image_count.max(1));
+        .saturating_mul(target_image_count.max(1));
     // CAB/MSU payload can expand in the component store; reserve a conservative allowance.
     let estimated_update_bytes = update_source_bytes
         .saturating_mul(2)
-        .saturating_mul(driver_target_image_count.max(1));
+        .saturating_mul(target_image_count.max(1));
 
     SpaceEstimate {
         workspace_bytes: media_bytes
