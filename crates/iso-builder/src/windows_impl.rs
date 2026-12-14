@@ -19,6 +19,10 @@ use crate::{
     updates::{parse_update_manifest, validate_relative_package_path},
 };
 use serde::Serialize;
+use windows::{
+    core::PCWSTR,
+    Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+};
 
 const MOUNT_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
@@ -1311,35 +1315,118 @@ pub fn inspect_iso(source_iso: &Path) -> Result<IsoInspection, IsoBuilderError> 
 }
 
 pub fn find_oscdimg() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
+    let mut roots = Vec::new();
 
-    if let Some(program_files_x86) = std::env::var_os("ProgramFiles(x86)") {
-        candidates.push(
-            PathBuf::from(&program_files_x86)
-                .join("Windows Kits")
-                .join("10")
-                .join("Assessment and Deployment Kit")
-                .join("Deployment Tools")
-                .join("amd64")
-                .join("Oscdimg")
-                .join("oscdimg.exe"),
-        );
+    for variable in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(program_files) = std::env::var_os(variable) {
+            roots.push(
+                PathBuf::from(program_files)
+                    .join("Windows Kits")
+                    .join("10"),
+            );
+        }
     }
 
-    if let Some(program_files) = std::env::var_os("ProgramFiles") {
-        candidates.push(
-            PathBuf::from(program_files)
-                .join("Windows Kits")
-                .join("10")
-                .join("Assessment and Deployment Kit")
-                .join("Deployment Tools")
-                .join("amd64")
-                .join("Oscdimg")
-                .join("oscdimg.exe"),
+    roots.extend(installed_kits_roots_from_registry());
+
+    let mut candidates = roots
+        .iter()
+        .flat_map(|root| oscdimg_candidates_from_root(root))
+        .collect::<Vec<_>>();
+
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(
+            std::env::split_paths(&path)
+                .map(|directory| directory.join("oscdimg.exe")),
         );
     }
 
     candidates.into_iter().find(|path| path.is_file())
+}
+
+fn oscdimg_candidates_from_root(root: &Path) -> Vec<PathBuf> {
+    let deployment_tools_roots = [
+        root.join("Assessment and Deployment Kit")
+            .join("Deployment Tools"),
+        root.join("Deployment Tools"),
+        root.to_path_buf(),
+    ];
+
+    let mut candidates = Vec::new();
+    for deployment_tools in deployment_tools_roots {
+        for architecture in ["amd64", "x86"] {
+            candidates.push(
+                deployment_tools
+                    .join(architecture)
+                    .join("Oscdimg")
+                    .join("oscdimg.exe"),
+            );
+        }
+    }
+
+    candidates
+}
+
+fn installed_kits_roots_from_registry() -> Vec<PathBuf> {
+    const REGISTRY_KEYS: [&str; 2] = [
+        r"SOFTWARE\Microsoft\Windows Kits\Installed Roots",
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots",
+    ];
+
+    REGISTRY_KEYS
+        .iter()
+        .filter_map(|subkey| read_registry_string(HKEY_LOCAL_MACHINE, subkey, "KitsRoot10"))
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn read_registry_string(
+    root: windows::Win32::System::Registry::HKEY,
+    subkey: &str,
+    value_name: &str,
+) -> Option<OsString> {
+    use std::iter::once;
+
+    let subkey = OsStr::new(subkey)
+        .encode_wide()
+        .chain(once(0))
+        .collect::<Vec<_>>();
+    let value_name = OsStr::new(value_name)
+        .encode_wide()
+        .chain(once(0))
+        .collect::<Vec<_>>();
+    let mut buffer = vec![0_u16; 16 * 1024];
+    let mut bytes = u32::try_from(buffer.len() * std::mem::size_of::<u16>()).ok()?;
+
+    // SAFETY: both registry names are valid null-terminated UTF-16 strings.
+    // The output buffer is writable and its byte capacity is passed to the API.
+    let result = unsafe {
+        RegGetValueW(
+            root,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(value_name.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    };
+
+    if result.0 != 0 {
+        return None;
+    }
+
+    let written_units = (bytes as usize / std::mem::size_of::<u16>()).min(buffer.len());
+    let value = buffer[..written_units]
+        .split(|unit| *unit == 0)
+        .next()
+        .unwrap_or_default();
+
+    if value.is_empty() {
+        None
+    } else {
+        Some(OsString::from_wide(value))
+    }
 }
 
 pub fn build_iso<F>(
@@ -3444,5 +3531,40 @@ mod driver_directory_tests {
 
         assert!(matches!(error, IsoBuilderError::InvalidDriverDirectory(_)));
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod oscdimg_discovery_tests {
+    use super::oscdimg_candidates_from_root;
+    use std::path::Path;
+
+    #[test]
+    fn searches_standard_windows_adk_installation() {
+        let candidates =
+            oscdimg_candidates_from_root(Path::new(r"C:\Program Files (x86)\Windows Kits\10"));
+
+        assert!(candidates.contains(&Path::new(
+            r"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe"
+        ).to_path_buf()));
+    }
+
+    #[test]
+    fn searches_custom_adk_installation_root() {
+        let candidates = oscdimg_candidates_from_root(Path::new(r"D:\Tools\WindowsADK"));
+
+        assert!(candidates.contains(&Path::new(
+            r"D:\Tools\WindowsADK\Deployment Tools\amd64\Oscdimg\oscdimg.exe"
+        ).to_path_buf()));
+    }
+
+    #[test]
+    fn includes_x86_tool_as_a_fallback() {
+        let candidates = oscdimg_candidates_from_root(Path::new(r"C:\Windows Kits\10"));
+
+        assert!(candidates.contains(&Path::new(
+            r"C:\Windows Kits\10\Deployment Tools\x86\Oscdimg\oscdimg.exe"
+        ).to_path_buf()));
     }
 }
