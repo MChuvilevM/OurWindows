@@ -15,8 +15,11 @@ use std::{
 #[cfg(windows)]
 use windows::{Win32::Storage::FileSystem::GetDriveTypeW, core::PCWSTR};
 
+#[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+#[cfg(windows)]
 const DRIVE_REMOVABLE: u32 = 2;
+#[cfg(windows)]
 const DRIVE_FIXED: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +182,16 @@ fn scan_root<F>(
             if cancel.load(Ordering::Relaxed) {
                 summary.cancelled = true;
                 break;
+            }
+
+            if last_progress.elapsed() >= Duration::from_millis(350) {
+                report(DiscoveryEvent::Progress {
+                    current_root: root.path.clone(),
+                    directories_scanned: summary.directories_scanned,
+                    entries_checked: summary.entries_checked,
+                    inaccessible_entries: summary.inaccessible_entries,
+                });
+                last_progress = Instant::now();
             }
 
             let entry = match entry {
