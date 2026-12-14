@@ -14,8 +14,9 @@ use crate::{
     dism::parse_dism_image_info,
     inventory::{
         parse_driver_packages, parse_image_inventory, parse_optional_features,
-        parse_provisioned_appx_packages,
+        parse_provisioned_appx_packages, parse_servicing_packages,
     },
+    updates::{parse_update_manifest, validate_relative_package_path},
 };
 use serde::Serialize;
 
@@ -341,6 +342,36 @@ impl DismClient {
         Ok(())
     }
 
+    fn get_servicing_packages(
+        &self,
+        mount_directory: &Path,
+    ) -> Result<Vec<crate::ServicingPackageInventory>, IsoBuilderError> {
+        let output = self.run(vec![
+            path_argument("/Image:", mount_directory),
+            OsString::from("/Get-Packages"),
+            OsString::from("/Format:List"),
+        ])?;
+        Ok(parse_servicing_packages(&output))
+    }
+
+    fn add_update_packages(
+        &self,
+        mount_directory: &Path,
+        packages: &[ResolvedUpdatePackage],
+    ) -> Result<(), IsoBuilderError> {
+        let mut args = vec![
+            path_argument("/Image:", mount_directory),
+            OsString::from("/Add-Package"),
+        ];
+        // Preserve manifest order. DISM receives only individually verified files.
+        for package in packages {
+            args.push(path_argument("/PackagePath:", &package.path));
+        }
+        args.push(OsString::from("/PreventPending"));
+        self.run(args)?;
+        Ok(())
+    }
+
     fn read_image_inventory(
         &self,
         mount_directory: &Path,
@@ -643,6 +674,176 @@ fn newly_added_driver_packages(
     added.sort_unstable_by_key(|name| name.to_ascii_lowercase());
     added.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
     added
+}
+
+#[derive(Clone, Debug)]
+struct ResolvedUpdatePackage {
+    label: String,
+    path: PathBuf,
+    sha256: String,
+    size_bytes: u64,
+}
+
+struct UpdatePackageSource {
+    manifest_path: PathBuf,
+    packages: Vec<ResolvedUpdatePackage>,
+    total_bytes: u64,
+}
+
+fn load_update_packages(manifest_path: &Path) -> Result<UpdatePackageSource, IsoBuilderError> {
+    let metadata = fs::symlink_metadata(manifest_path)
+        .map_err(|_| IsoBuilderError::InvalidUpdateManifest(manifest_path.to_path_buf()))?;
+    if metadata.file_type().is_symlink()
+        || !metadata.is_file()
+        || !manifest_path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"))
+        || metadata.len() > 64 * 1024
+    {
+        return Err(IsoBuilderError::InvalidUpdateManifest(
+            manifest_path.to_path_buf(),
+        ));
+    }
+
+    let canonical_manifest = manifest_path
+        .canonicalize()
+        .map_err(|_| IsoBuilderError::InvalidUpdateManifest(manifest_path.to_path_buf()))?;
+    let manifest_directory = canonical_manifest
+        .parent()
+        .ok_or_else(|| IsoBuilderError::InvalidUpdateManifest(canonical_manifest.clone()))?
+        .to_path_buf();
+    let contents = fs::read_to_string(&canonical_manifest)?;
+    let manifest = parse_update_manifest(&contents).map_err(IsoBuilderError::UpdateManifestParse)?;
+
+    let mut packages = Vec::with_capacity(manifest.packages.len());
+    let mut total_bytes = 0u64;
+    for entry in manifest.packages {
+        let relative_path = validate_relative_package_path(&entry.path)
+            .map_err(IsoBuilderError::InvalidUpdatePackagePath)?;
+        let mut candidate = manifest_directory.clone();
+
+        for component in relative_path.components() {
+            let std::path::Component::Normal(name) = component else {
+                return Err(IsoBuilderError::InvalidUpdatePackagePath(
+                    entry.path.clone(),
+                ));
+            };
+            candidate.push(name);
+            let component_metadata = fs::symlink_metadata(&candidate)
+                .map_err(|_| IsoBuilderError::InvalidUpdatePackage(candidate.clone()))?;
+            if component_metadata.file_type().is_symlink() {
+                return Err(IsoBuilderError::InvalidUpdatePackage(candidate));
+            }
+        }
+
+        let canonical_package = candidate
+            .canonicalize()
+            .map_err(|_| IsoBuilderError::InvalidUpdatePackage(candidate.clone()))?;
+        if !canonical_package.starts_with(&manifest_directory) || !canonical_package.is_file() {
+            return Err(IsoBuilderError::InvalidUpdatePackage(canonical_package));
+        }
+
+        let actual_hash = sha256_file(&canonical_package)?;
+        if !actual_hash.eq_ignore_ascii_case(&entry.sha256) {
+            return Err(IsoBuilderError::UpdatePackageHashMismatch(
+                canonical_package,
+            ));
+        }
+
+        let size_bytes = fs::metadata(&canonical_package)?.len();
+        total_bytes = total_bytes.saturating_add(size_bytes);
+        packages.push(ResolvedUpdatePackage {
+            label: entry.label,
+            path: canonical_package,
+            sha256: actual_hash,
+            size_bytes,
+        });
+    }
+
+    Ok(UpdatePackageSource {
+        manifest_path: canonical_manifest,
+        packages,
+        total_bytes,
+    })
+}
+
+fn newly_added_servicing_packages(
+    before: &[crate::ServicingPackageInventory],
+    after: &[crate::ServicingPackageInventory],
+) -> Vec<String> {
+    let existing = before
+        .iter()
+        .map(|package| package.identity.to_ascii_lowercase())
+        .collect::<std::collections::HashSet<_>>();
+    let mut added = after
+        .iter()
+        .filter(|package| !existing.contains(&package.identity.to_ascii_lowercase()))
+        .map(|package| package.identity.clone())
+        .collect::<Vec<_>>();
+    added.sort_unstable_by_key(|identity| identity.to_ascii_lowercase());
+    added.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+    added
+}
+
+fn pending_servicing_operations(
+    packages: &[crate::ServicingPackageInventory],
+) -> Vec<String> {
+    let mut pending = packages
+        .iter()
+        .filter(|package| {
+            package
+                .state
+                .as_deref()
+                .is_some_and(|state| state.to_ascii_lowercase().contains("pending"))
+        })
+        .map(|package| {
+            format!(
+                "{} ({})",
+                package.identity,
+                package.state.as_deref().unwrap_or("pending")
+            )
+        })
+        .collect::<Vec<_>>();
+    pending.sort_unstable();
+    pending
+}
+
+fn add_update_packages_to_image(
+    dism: &DismClient,
+    wim_file: &Path,
+    exported_image: &WindowsImageInfo,
+    packages: &[ResolvedUpdatePackage],
+    workspace: &Path,
+) -> Result<Vec<String>, IsoBuilderError> {
+    let mount_directory =
+        workspace.join(format!("update-servicing-mount-{}", exported_image.index));
+    let mut mounted =
+        MountedWim::mount_for_servicing(dism, wim_file, exported_image.index, mount_directory)?;
+
+    let before = dism.get_servicing_packages(mounted.path())?;
+    let pending = pending_servicing_operations(&before);
+    if !pending.is_empty() {
+        return Err(IsoBuilderError::PendingServicingOperations(
+            pending.join(", "),
+        ));
+    }
+
+    dism.add_update_packages(mounted.path(), packages)?;
+    mounted.commit()?;
+
+    // Verify the committed WIM, not the transient mount. Install Pending is
+    // an expected offline servicing state and is deliberately not rejected here.
+    let verification_directory = workspace.join(format!(
+        "update-verification-mount-{}",
+        exported_image.index
+    ));
+    let mut verification_mount =
+        MountedWim::mount(dism, wim_file, exported_image.index, verification_directory)?;
+    let after = dism.get_servicing_packages(verification_mount.path())?;
+    let added = newly_added_servicing_packages(&before, &after);
+    verification_mount.dismount()?;
+
+    Ok(added)
 }
 
 fn add_driver_packages_to_image(
@@ -1168,6 +1369,11 @@ where
         .as_deref()
         .map(inspect_driver_directory)
         .transpose()?;
+    let update_source = plan
+        .update_manifest
+        .as_deref()
+        .map(load_update_packages)
+        .transpose()?;
     validate_output_path(&plan.output_iso)?;
     let oscdimg = plan
         .oscdimg_path
@@ -1218,6 +1424,17 @@ where
             driver_source.path.clone(),
         ));
     }
+    if let Some(update_source) = &update_source
+        && (update_source.manifest_path.starts_with(&workspace)
+            || update_source
+                .packages
+                .iter()
+                .any(|package| package.path.starts_with(&workspace)))
+    {
+        return Err(IsoBuilderError::UpdatePackageOverlapsWorkspace(
+            update_source.manifest_path.clone(),
+        ));
+    }
 
     let excluded_relative = source_install_image
         .files
@@ -1246,6 +1463,10 @@ where
         .as_ref()
         .map(|source| source.total_bytes)
         .unwrap_or_default();
+    let update_source_bytes = update_source
+        .as_ref()
+        .map(|source| source.total_bytes)
+        .unwrap_or_default();
     let estimate = ensure_disk_space(
         &workspace,
         &output_parent,
@@ -1253,6 +1474,7 @@ where
         install_image_bytes,
         inspection.install_image_kind,
         driver_source_bytes,
+        update_source_bytes,
         (plan.selected_image_indices.len() as u64).saturating_add(boot_image_count),
     )?;
     report_progress(BuildProgress {
@@ -1328,9 +1550,11 @@ where
     let mut removed_appx_by_image = std::collections::BTreeMap::new();
     let mut disabled_features_by_image = std::collections::BTreeMap::new();
     let mut added_drivers_by_image = std::collections::BTreeMap::new();
+    let mut added_servicing_by_image = std::collections::BTreeMap::new();
     if !plan.remove_provisioned_appx_families.is_empty()
         || !plan.disable_optional_features.is_empty()
         || driver_source.is_some()
+        || update_source.is_some()
     {
         report_progress(BuildProgress {
             stage: BuildStage::Servicing,
@@ -1378,6 +1602,19 @@ where
                 Vec::new()
             };
             added_drivers_by_image.insert(exported_image.index, added_drivers);
+
+            let added_servicing_packages = if let Some(update_source) = &update_source {
+                add_update_packages_to_image(
+                    &dism,
+                    &destination_wim,
+                    exported_image,
+                    &update_source.packages,
+                    &workspace,
+                )?
+            } else {
+                Vec::new()
+            };
+            added_servicing_by_image.insert(exported_image.index, added_servicing_packages);
 
             report_progress(BuildProgress {
                 stage: BuildStage::Servicing,
@@ -1447,6 +1684,9 @@ where
             .remove(&exported_image.index)
             .unwrap_or_default();
         inventory.added_driver_packages = added_drivers_by_image
+            .remove(&exported_image.index)
+            .unwrap_or_default();
+        inventory.added_servicing_packages = added_servicing_by_image
             .remove(&exported_image.index)
             .unwrap_or_default();
         report_progress(BuildProgress {
@@ -1565,6 +1805,7 @@ where
             removed_provisioned_appx_count: inventory.removed_provisioned_appx_packages.len(),
             disabled_optional_feature_count: inventory.disabled_optional_features.len(),
             added_driver_package_count: inventory.added_driver_packages.len(),
+            added_servicing_package_count: inventory.added_servicing_packages.len(),
         });
     }
 
@@ -1595,6 +1836,24 @@ where
         driver_inf_count: driver_source
             .as_ref()
             .map(|source| source.inf_count)
+            .unwrap_or_default(),
+        update_manifest_file: update_source
+            .as_ref()
+            .map(|source| file_name_or_fallback(&source.manifest_path, "updates.toml")),
+        requested_update_packages: update_source
+            .as_ref()
+            .map(|source| {
+                source
+                    .packages
+                    .iter()
+                    .map(|package| ManifestUpdatePackage {
+                        label: package.label.clone(),
+                        file: file_name_or_fallback(&package.path, "update.cab"),
+                        sha256: package.sha256.clone(),
+                        size_bytes: package.size_bytes,
+                    })
+                    .collect()
+            })
             .unwrap_or_default(),
         boot_wim_images: boot_wim_added_driver_packages,
         selected_images: manifest_images,
@@ -1774,6 +2033,14 @@ $item = Get-Item -LiteralPath $env:OURWINDOWS_ISO_PATH -ErrorAction Stop
 "#;
 
 #[derive(Serialize)]
+struct ManifestUpdatePackage {
+    label: String,
+    file: String,
+    sha256: String,
+    size_bytes: u64,
+}
+
+#[derive(Serialize)]
 struct IsoBuildManifest {
     schema_version: u32,
     generated_at_unix_seconds: u64,
@@ -1794,6 +2061,8 @@ struct IsoBuildManifest {
     inventory_file: String,
     driver_source_directory: Option<String>,
     driver_inf_count: u64,
+    update_manifest_file: Option<String>,
+    requested_update_packages: Vec<ManifestUpdatePackage>,
     boot_wim_images: Vec<BootWimImageManifest>,
     selected_images: Vec<ManifestImage>,
 }
@@ -1814,6 +2083,7 @@ struct ManifestImage {
     removed_provisioned_appx_count: usize,
     disabled_optional_feature_count: usize,
     added_driver_package_count: usize,
+    added_servicing_package_count: usize,
 }
 
 fn file_name_or_fallback(path: &Path, fallback: &str) -> String {
@@ -1869,13 +2139,62 @@ fn write_build_manifest(
 }
 
 #[cfg(test)]
+mod update_servicing_tests {
+    use super::{newly_added_servicing_packages, pending_servicing_operations};
+    use crate::ServicingPackageInventory;
+
+    fn package(identity: &str, state: &str) -> ServicingPackageInventory {
+        ServicingPackageInventory {
+            identity: identity.to_owned(),
+            state: Some(state.to_owned()),
+            release_type: Some("Update".to_owned()),
+            install_time: None,
+        }
+    }
+
+    #[test]
+    fn identifies_new_package_identities_case_insensitively() {
+        let before = vec![package("Existing~amd64~~1.0", "Installed")];
+        let after = vec![
+            package("Existing~amd64~~1.0", "Superseded"),
+            package("New~amd64~~2.0", "Install Pending"),
+        ];
+
+        assert_eq!(
+            newly_added_servicing_packages(&before, &after),
+            ["New~amd64~~2.0"]
+        );
+    }
+
+    #[test]
+    fn detects_pending_servicing_states() {
+        let packages = vec![
+            package("Ready~amd64~~1.0", "Installed"),
+            package("Pending~amd64~~2.0", "Install Pending"),
+            package("Removal~amd64~~3.0", "Uninstall Pending"),
+        ];
+        let pending = pending_servicing_operations(&packages);
+
+        assert_eq!(pending.len(), 2);
+        assert!(pending[0].contains("Pending~amd64~~2.0"));
+        assert!(pending[1].contains("Removal~amd64~~3.0"));
+    }
+
+    #[test]
+    fn accepts_images_without_pending_servicing_actions() {
+        let packages = vec![package("Ready~amd64~~1.0", "Installed")];
+        assert!(pending_servicing_operations(&packages).is_empty());
+    }
+}
+
+#[cfg(test)]
 mod manifest_tests {
     use super::{BootWimImageManifest, IsoBuildManifest, ManifestImage, file_name_or_fallback};
     use std::path::Path;
 
     fn sample_manifest() -> IsoBuildManifest {
         IsoBuildManifest {
-            schema_version: 3,
+            schema_version: 5,
             generated_at_unix_seconds: 1_800_000_000,
             source_iso_file: "Windows.iso".to_owned(),
             source_iso_size_bytes: 10_000,
@@ -1894,6 +2213,13 @@ mod manifest_tests {
             inventory_file: "image-inventory.toml".to_owned(),
             driver_source_directory: Some("Drivers".to_owned()),
             driver_inf_count: 2,
+            update_manifest_file: Some("updates.toml".to_owned()),
+            requested_update_packages: vec![ManifestUpdatePackage {
+                label: "KB-example".to_owned(),
+                file: "update.msu".to_owned(),
+                sha256: "c".repeat(64),
+                size_bytes: 1024,
+            }],
             boot_wim_images: vec![BootWimImageManifest {
                 index: 2,
                 name: "Microsoft Windows Setup (x64)".to_owned(),
@@ -1914,6 +2240,7 @@ mod manifest_tests {
                 removed_provisioned_appx_count: 2,
                 disabled_optional_feature_count: 3,
                 added_driver_package_count: 1,
+                added_servicing_package_count: 2,
             }],
         }
     }
@@ -1932,6 +2259,9 @@ mod manifest_tests {
         assert!(serialized.contains("added_driver_package_count = 1"));
         assert!(serialized.contains("driver_inf_count = 2"));
         assert!(serialized.contains("boot_wim_images"));
+        assert!(serialized.contains("requested_update_packages"));
+        assert!(serialized.contains("update.msu"));
+        assert!(serialized.contains("added_servicing_package_count = 2"));
         assert!(serialized.contains("Microsoft Windows Setup (x64)"));
         assert!(serialized.contains("oem0.inf"));
         assert!(serialized.contains("Windows 11 Pro"));
@@ -2068,6 +2398,7 @@ fn estimate_space_requirements(
     install_image_bytes: u64,
     kind: InstallImageKind,
     driver_source_bytes: u64,
+    update_source_bytes: u64,
     driver_target_image_count: u64,
 ) -> SpaceEstimate {
     // ESD обычно сильнее сжат, поэтому закладываем больший запас при
@@ -2083,15 +2414,21 @@ fn estimate_space_requirements(
     let estimated_driver_bytes = driver_source_bytes
         .saturating_mul(2)
         .saturating_mul(driver_target_image_count.max(1));
+    // CAB/MSU payload can expand in the component store; reserve a conservative allowance.
+    let estimated_update_bytes = update_source_bytes
+        .saturating_mul(2)
+        .saturating_mul(driver_target_image_count.max(1));
 
     SpaceEstimate {
         workspace_bytes: media_bytes
             .saturating_add(estimated_wim_bytes)
             .saturating_add(estimated_driver_bytes)
+            .saturating_add(estimated_update_bytes)
             .saturating_add(GIB / 2),
         output_bytes: media_bytes
             .saturating_add(estimated_wim_bytes)
             .saturating_add(estimated_driver_bytes)
+            .saturating_add(estimated_update_bytes)
             .saturating_add(GIB / 4),
     }
 }
@@ -2180,6 +2517,7 @@ fn ensure_disk_space(
     install_image_bytes: u64,
     kind: InstallImageKind,
     driver_source_bytes: u64,
+    update_source_bytes: u64,
     driver_target_image_count: u64,
 ) -> Result<SpaceEstimate, IsoBuilderError> {
     let estimate = estimate_space_requirements(
@@ -2187,6 +2525,7 @@ fn ensure_disk_space(
         install_image_bytes,
         kind,
         driver_source_bytes,
+        update_source_bytes,
         driver_target_image_count,
     );
     let workspace_space = query_volume_space(workspace)?;
@@ -2431,6 +2770,7 @@ mod disk_space_tests {
             5 * 1024 * 1024 * 1024,
             InstallImageKind::Wim,
             0,
+            0,
             1,
         );
 
@@ -2441,8 +2781,8 @@ mod disk_space_tests {
 
     #[test]
     fn esd_export_reserves_more_space_than_wim_export() {
-        let wim = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 1);
-        let esd = estimate_space_requirements(1_000, 1_000, InstallImageKind::Esd, 0, 1);
+        let wim = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
+        let esd = estimate_space_requirements(1_000, 1_000, InstallImageKind::Esd, 0, 0, 1);
 
         assert!(esd.workspace_bytes > wim.workspace_bytes);
         assert!(esd.output_bytes > wim.output_bytes);
@@ -2450,11 +2790,22 @@ mod disk_space_tests {
 
     #[test]
     fn driver_source_reserves_space_for_selected_editions() {
-        let no_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 1);
-        let with_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 500, 2);
+        let no_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
+        let with_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 500, 0, 2);
 
         assert!(with_drivers.workspace_bytes > no_drivers.workspace_bytes);
         assert!(with_drivers.output_bytes > no_drivers.output_bytes);
+    }
+
+    #[test]
+    fn update_source_reserves_space_for_selected_editions() {
+        let no_updates =
+            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
+        let with_updates =
+            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 500, 2);
+
+        assert!(with_updates.workspace_bytes > no_updates.workspace_bytes);
+        assert!(with_updates.output_bytes > no_updates.output_bytes);
     }
 
     #[test]
@@ -2463,6 +2814,7 @@ mod disk_space_tests {
             u64::MAX,
             u64::MAX,
             InstallImageKind::Esd,
+            u64::MAX,
             u64::MAX,
             u64::MAX,
         );

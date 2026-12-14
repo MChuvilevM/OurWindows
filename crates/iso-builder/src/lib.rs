@@ -6,6 +6,7 @@
 
 mod dism;
 mod inventory;
+mod updates;
 #[cfg(windows)]
 mod windows_impl;
 #[cfg(not(windows))]
@@ -89,6 +90,8 @@ pub struct IsoBuildPlan {
     pub disable_optional_features: Vec<String>,
     /// Папка с INF-пакетами драйверов для install.wim и всех индексов boot.wim.
     pub driver_directory: Option<PathBuf>,
+    /// TOML-манифест CAB/MSU-пакетов. Порядок записей задаёт порядок DISM.
+    pub update_manifest: Option<PathBuf>,
     /// Отдельная рабочая папка. Она должна отсутствовать или быть пустой.
     pub workspace_directory: PathBuf,
     /// Путь итогового ISO. Существующие файлы не перезаписываются.
@@ -168,6 +171,8 @@ pub struct ImageInventory {
     pub disabled_optional_features: Vec<String>,
     /// Published Name новых драйверов, добавленных при текущей сборке.
     pub added_driver_packages: Vec<String>,
+    /// Новые servicing package identities, появившиеся после CAB/MSU-обслуживания.
+    pub added_servicing_packages: Vec<String>,
     pub optional_features: Vec<OptionalFeatureInventory>,
     pub driver_packages: Vec<WindowsDriverInventory>,
     pub servicing_packages: Vec<ServicingPackageInventory>,
@@ -338,6 +343,20 @@ pub enum IsoBuilderError {
     DriverDirectoryOverlapsWorkspace(PathBuf),
     #[error("папка драйверов содержит символическую ссылку, обработка запрещена: {0}")]
     DriverDirectoryContainsSymlink(PathBuf),
+    #[error("манифест CAB/MSU-пакетов недоступен или имеет неверный формат: {0}")]
+    InvalidUpdateManifest(PathBuf),
+    #[error("ошибка манифеста CAB/MSU-пакетов: {0}")]
+    UpdateManifestParse(String),
+    #[error("недопустимый пакет обновления: {0}")]
+    InvalidUpdatePackage(PathBuf),
+    #[error("небезопасный относительный путь пакета обновления: {0}")]
+    InvalidUpdatePackagePath(String),
+    #[error("SHA-256 пакета обновления не совпадает с манифестом: {0}")]
+    UpdatePackageHashMismatch(PathBuf),
+    #[error("папка пакетов обновлений пересекается с рабочей папкой: {0}")]
+    UpdatePackageOverlapsWorkspace(PathBuf),
+    #[error("в образе есть незавершённые операции обслуживания: {0}")]
+    PendingServicingOperations(String),
     #[error("индекс редакции указан несколько раз: {0}")]
     DuplicateImageIndex(u32),
     #[error("редакция с индексом {0} отсутствует в исходном образе")]

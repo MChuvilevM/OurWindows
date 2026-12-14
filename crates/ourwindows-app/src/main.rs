@@ -44,6 +44,7 @@ struct OurWindowsApp {
     iso_appx_removal_families: Vec<String>,
     iso_feature_disable_names: Vec<String>,
     iso_driver_directory: String,
+    iso_update_manifest: String,
     iso_status_message: Option<String>,
     iso_progress: Option<BuildProgress>,
     iso_build_report: Option<IsoBuildReport>,
@@ -75,6 +76,7 @@ enum IsoPickerKind {
     OutputIso,
     Oscdimg,
     DriverDirectory,
+    UpdateManifest,
 }
 
 enum IsoWorkerMessage {
@@ -145,6 +147,7 @@ impl Default for OurWindowsApp {
             iso_appx_removal_families: Vec::new(),
             iso_feature_disable_names: Vec::new(),
             iso_driver_directory: String::new(),
+            iso_update_manifest: String::new(),
             iso_status_message: None,
             iso_progress: None,
             iso_build_report: None,
@@ -646,6 +649,23 @@ impl OurWindowsApp {
         ui.small("Одна папка INF-драйверов применяется к выбранным редакциям install.wim и ко всем индексам sources/boot.wim (Windows Setup/WinPE). DISM проверяет применимость и подпись для каждого образа.");
 
         ui.add_space(8.0);
+        ui.label("Манифест CAB/MSU-обновлений (необязательно)");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.iso_update_manifest)
+                    .hint_text(r"C:\Updates\updates.toml")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui
+                .add_enabled(!self.iso_worker_running, egui::Button::new("Обзор..."))
+                .clicked()
+            {
+                self.start_iso_picker(IsoPickerKind::UpdateManifest);
+            }
+        });
+        ui.small("Пакеты перечисляются в TOML-манифесте в явном порядке; для каждого обязателен SHA-256. Поддерживаются только CAB/MSU. DISM не выполняет полный анализ зависимостей: проверьте prerequisites, архитектуру и порядок по инструкциям Microsoft.");
+
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
@@ -919,6 +939,11 @@ impl OurWindowsApp {
             } else {
                 Some(PathBuf::from(self.iso_driver_directory.trim()))
             },
+            update_manifest: if self.iso_update_manifest.trim().is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(self.iso_update_manifest.trim()))
+            },
             workspace_directory: PathBuf::from(self.iso_workspace_path.trim()),
             output_iso: PathBuf::from(self.iso_output_path.trim()),
             oscdimg_path: if self.iso_oscdimg_path.trim().is_empty() {
@@ -1000,6 +1025,7 @@ impl OurWindowsApp {
                         IsoPickerKind::OutputIso => self.iso_output_path = selected_path,
                         IsoPickerKind::Oscdimg => self.iso_oscdimg_path = selected_path,
                         IsoPickerKind::DriverDirectory => self.iso_driver_directory = selected_path,
+                        IsoPickerKind::UpdateManifest => self.iso_update_manifest = selected_path,
                     }
                     self.iso_status_message = Some("Путь выбран.".to_owned());
                     self.iso_worker_running = false;
@@ -1177,6 +1203,19 @@ $dialog.Description = 'Выберите папку с INF-пакетами др�
 $dialog.ShowNewFolderButton = $false
 if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     [Console]::Out.WriteLine($dialog.SelectedPath)
+}
+"#
+            }
+            IsoPickerKind::UpdateManifest => {
+                r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Title = 'Выберите манифест CAB/MSU-обновлений'
+$dialog.Filter = 'Манифест TOML (*.toml)|*.toml|Все файлы (*.*)|*.*'
+$dialog.Multiselect = $false
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::Out.WriteLine($dialog.FileName)
 }
 "#
             }

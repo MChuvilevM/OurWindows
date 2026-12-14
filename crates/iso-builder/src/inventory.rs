@@ -99,6 +99,20 @@ pub(crate) fn parse_driver_packages(driver_output: &str) -> Vec<WindowsDriverInv
         .collect()
 }
 
+pub(crate) fn parse_servicing_packages(package_output: &str) -> Vec<ServicingPackageInventory> {
+    parse_records(package_output, "packageidentity")
+        .into_iter()
+        .filter_map(|record| {
+            Some(ServicingPackageInventory {
+                identity: field(&record, "packageidentity")?,
+                state: field(&record, "state"),
+                release_type: field(&record, "releasetype"),
+                install_time: field(&record, "installtime"),
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn parse_image_inventory(
     source_index: u32,
     exported_index: u32,
@@ -114,17 +128,7 @@ pub(crate) fn parse_image_inventory(
 
     let driver_packages = parse_driver_packages(driver_output);
 
-    let servicing_packages = parse_records(package_output, "packageidentity")
-        .into_iter()
-        .filter_map(|record| {
-            Some(ServicingPackageInventory {
-                identity: field(&record, "packageidentity")?,
-                state: field(&record, "state"),
-                release_type: field(&record, "releasetype"),
-                install_time: field(&record, "installtime"),
-            })
-        })
-        .collect();
+    let servicing_packages = parse_servicing_packages(package_output);
 
     ImageInventory {
         source_index,
@@ -134,6 +138,7 @@ pub(crate) fn parse_image_inventory(
         removed_provisioned_appx_packages: Vec::new(),
         disabled_optional_features: Vec::new(),
         added_driver_packages: Vec::new(),
+        added_servicing_packages: Vec::new(),
         optional_features,
         driver_packages,
         servicing_packages,
