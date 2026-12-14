@@ -2808,9 +2808,15 @@ mod disk_space_tests {
 
     #[test]
     fn driver_source_reserves_space_for_selected_editions() {
-        let no_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
-        let with_drivers =
-            estimate_space_requirements(SpaceEstimateInput {
+        let no_drivers = estimate_space_requirements(SpaceEstimateInput {
+            media_bytes: 1_000,
+            install_image_bytes: 1_000,
+            kind: InstallImageKind::Wim,
+            driver_source_bytes: 0,
+            update_source_bytes: 0,
+            target_image_count: 1,
+        });
+        let with_drivers = estimate_space_requirements(SpaceEstimateInput {
             media_bytes: 1_000,
             install_image_bytes: 1_000,
             kind: InstallImageKind::Wim,
@@ -2825,9 +2831,15 @@ mod disk_space_tests {
 
     #[test]
     fn update_source_reserves_space_for_selected_editions() {
-        let no_updates = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
-        let with_updates =
-            estimate_space_requirements(SpaceEstimateInput {
+        let no_updates = estimate_space_requirements(SpaceEstimateInput {
+            media_bytes: 1_000,
+            install_image_bytes: 1_000,
+            kind: InstallImageKind::Wim,
+            driver_source_bytes: 0,
+            update_source_bytes: 0,
+            target_image_count: 1,
+        });
+        let with_updates = estimate_space_requirements(SpaceEstimateInput {
             media_bytes: 1_000,
             install_image_bytes: 1_000,
             kind: InstallImageKind::Wim,
