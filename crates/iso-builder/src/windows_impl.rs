@@ -8,13 +8,11 @@ use std::{
 };
 
 use crate::{
-    APPX_REMOVAL_OPTIONS, WINDOWS_FEATURE_OPTIONS, BuildProgress, BuildStage, ImageInventory,
-    InstallImageKind, IsoBuildPlan, IsoBuildReport, IsoBuilderError, IsoInspection,
+    APPX_REMOVAL_OPTIONS, BuildProgress, BuildStage, ImageInventory, InstallImageKind,
+    IsoBuildPlan, IsoBuildReport, IsoBuilderError, IsoInspection, WINDOWS_FEATURE_OPTIONS,
     WindowsImageInfo,
     dism::parse_dism_image_info,
-    inventory::{
-        parse_image_inventory, parse_optional_features, parse_provisioned_appx_packages,
-    },
+    inventory::{parse_image_inventory, parse_optional_features, parse_provisioned_appx_packages},
 };
 use serde::Serialize;
 
@@ -609,8 +607,12 @@ fn optional_features_not_disabled(
             };
             let disabled = feature.state.as_deref().is_some_and(|state| {
                 state.trim().eq_ignore_ascii_case("Disabled")
-                    || state.trim().eq_ignore_ascii_case("Disabled with Payload Removed")
-                    || state.trim().eq_ignore_ascii_case("DisabledWithPayloadRemoved")
+                    || state
+                        .trim()
+                        .eq_ignore_ascii_case("Disabled with Payload Removed")
+                    || state
+                        .trim()
+                        .eq_ignore_ascii_case("DisabledWithPayloadRemoved")
             });
             (!disabled).then(|| {
                 format!(
@@ -632,7 +634,8 @@ fn disable_optional_features(
     selected_names: &[String],
     workspace: &Path,
 ) -> Result<Vec<String>, IsoBuilderError> {
-    let mount_directory = workspace.join(format!("feature-servicing-mount-{}", exported_image.index));
+    let mount_directory =
+        workspace.join(format!("feature-servicing-mount-{}", exported_image.index));
     let mut mounted =
         MountedWim::mount_for_servicing(dism, wim_file, exported_image.index, mount_directory)?;
 
@@ -649,8 +652,10 @@ fn disable_optional_features(
     mounted.commit()?;
 
     // Сверяем фактическое состояние после записи изменений в WIM.
-    let verification_directory =
-        workspace.join(format!("feature-verification-mount-{}", exported_image.index));
+    let verification_directory = workspace.join(format!(
+        "feature-verification-mount-{}",
+        exported_image.index
+    ));
     let mut verification_mount =
         MountedWim::mount(dism, wim_file, exported_image.index, verification_directory)?;
     let features_after = dism.get_optional_features(verification_mount.path())?;
@@ -2076,7 +2081,11 @@ mod optional_feature_tests {
         assert!(selected_enabled_optional_features(&features, &selected).is_err());
 
         let absent = vec!["TFTP".to_owned()];
-        assert!(selected_enabled_optional_features(&[], &absent).unwrap().is_empty());
+        assert!(
+            selected_enabled_optional_features(&[], &absent)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -2094,11 +2103,16 @@ mod optional_feature_tests {
 
         let unknown =
             validate_optional_feature_selection(&["UnknownFeature".to_owned()]).unwrap_err();
-        assert!(matches!(unknown, IsoBuilderError::UnknownOptionalFeature(_)));
+        assert!(matches!(
+            unknown,
+            IsoBuilderError::UnknownOptionalFeature(_)
+        ));
 
-        let duplicate =
-            validate_optional_feature_selection(&[name.clone(), name]).unwrap_err();
-        assert!(matches!(duplicate, IsoBuilderError::DuplicateOptionalFeature(_)));
+        let duplicate = validate_optional_feature_selection(&[name.clone(), name]).unwrap_err();
+        assert!(matches!(
+            duplicate,
+            IsoBuilderError::DuplicateOptionalFeature(_)
+        ));
     }
 }
 

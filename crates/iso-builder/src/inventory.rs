@@ -235,7 +235,8 @@ Release Type : Language Pack
 
     #[test]
     fn parses_optional_feature_states_for_servicing() {
-        let output = "Feature Name : TelnetClient\nState : Enabled\n\nFeature Name : TFTP\nState : Disabled";
+        let output =
+            "Feature Name : TelnetClient\nState : Enabled\n\nFeature Name : TFTP\nState : Disabled";
         let features = parse_optional_features(output);
 
         assert_eq!(features.len(), 2);
