@@ -2763,7 +2763,7 @@ mod optional_feature_tests {
 
 #[cfg(test)]
 mod disk_space_tests {
-    use super::{estimate_space_requirements, same_volume};
+    use super::{SpaceEstimateInput, estimate_space_requirements, same_volume};
     use crate::InstallImageKind;
     use std::path::Path;
 
