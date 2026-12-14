@@ -713,7 +713,8 @@ fn load_update_packages(manifest_path: &Path) -> Result<UpdatePackageSource, Iso
         .ok_or_else(|| IsoBuilderError::InvalidUpdateManifest(canonical_manifest.clone()))?
         .to_path_buf();
     let contents = fs::read_to_string(&canonical_manifest)?;
-    let manifest = parse_update_manifest(&contents).map_err(IsoBuilderError::UpdateManifestParse)?;
+    let manifest =
+        parse_update_manifest(&contents).map_err(IsoBuilderError::UpdateManifestParse)?;
 
     let mut packages = Vec::with_capacity(manifest.packages.len());
     let mut total_bytes = 0u64;
@@ -785,9 +786,7 @@ fn newly_added_servicing_packages(
     added
 }
 
-fn pending_servicing_operations(
-    packages: &[crate::ServicingPackageInventory],
-) -> Vec<String> {
+fn pending_servicing_operations(packages: &[crate::ServicingPackageInventory]) -> Vec<String> {
     let mut pending = packages
         .iter()
         .filter(|package| {
@@ -2791,7 +2790,8 @@ mod disk_space_tests {
     #[test]
     fn driver_source_reserves_space_for_selected_editions() {
         let no_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
-        let with_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 500, 0, 2);
+        let with_drivers =
+            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 500, 0, 2);
 
         assert!(with_drivers.workspace_bytes > no_drivers.workspace_bytes);
         assert!(with_drivers.output_bytes > no_drivers.output_bytes);
@@ -2799,8 +2799,7 @@ mod disk_space_tests {
 
     #[test]
     fn update_source_reserves_space_for_selected_editions() {
-        let no_updates =
-            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
+        let no_updates = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
         let with_updates =
             estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 500, 2);
 

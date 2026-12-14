@@ -105,9 +105,7 @@ mod tests {
     }
 
     fn package(label: &str, path: &str, hash: &str) -> String {
-        format!(
-            "\n[[packages]]\nlabel = \"{label}\"\npath = \"{path}\"\nsha256 = \"{hash}\"\n"
-        )
+        format!("\n[[packages]]\nlabel = \"{label}\"\npath = \"{path}\"\nsha256 = \"{hash}\"\n")
     }
 
     #[test]
@@ -147,18 +145,22 @@ mod tests {
 
     #[test]
     fn rejects_non_servicing_file_types_and_invalid_hashes() {
-        assert!(parse_update_manifest(&manifest(&package(
-            "Executable",
-            "packages/setup.exe",
-            HASH_A
-        )))
-        .is_err());
-        assert!(parse_update_manifest(&manifest(&package(
-            "Missing hash",
-            "packages/update.cab",
-            "not-a-sha256"
-        )))
-        .is_err());
+        assert!(
+            parse_update_manifest(&manifest(&package(
+                "Executable",
+                "packages/setup.exe",
+                HASH_A
+            )))
+            .is_err()
+        );
+        assert!(
+            parse_update_manifest(&manifest(&package(
+                "Missing hash",
+                "packages/update.cab",
+                "not-a-sha256"
+            )))
+            .is_err()
+        );
     }
 
     #[test]
