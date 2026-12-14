@@ -896,34 +896,33 @@ impl OurWindowsApp {
         let source_iso = PathBuf::from(self.iso_source_path.trim());
 
         #[cfg(windows)]
-        match is_process_elevated() {
-            Ok(true) => {}
-            Ok(false) => match relaunch_elevated_for_inspection(&source_iso) {
-                Ok(()) => {
-                    self.iso_status_message = Some(
-                        "Запущена копия OurWindows с правами администратора. Подтвердите запрос UAC.".to_owned(),
-                    );
-                    self.close_after_elevation = true;
-                }
+        {
+            let mut elevation_available = false;
+            match is_process_elevated() {
+                Ok(true) => elevation_available = true,
+                Ok(false) => match relaunch_elevated_for_inspection(&source_iso) {
+                    Ok(()) => {
+                        self.iso_status_message = Some(
+                            "Запущена копия OurWindows с правами администратора. Подтвердите запрос UAC.".to_owned(),
+                        );
+                        self.close_after_elevation = true;
+                    }
+                    Err(error) => {
+                        self.iso_status_message = Some(format!(
+                            "Для DISM нужны права администратора. Не удалось запросить повышение прав: {error}"
+                        ));
+                    }
+                },
                 Err(error) => {
                     self.iso_status_message = Some(format!(
-                        "Для DISM нужны права администратора. Не удалось запросить повышение прав: {error}"
+                        "Не удалось проверить права администратора перед запуском DISM: {error}"
                     ));
                 }
-            },
-            Err(error) => {
-                self.iso_status_message = Some(format!(
-                    "Не удалось проверить права администратора перед запуском DISM: {error}"
-                ));
             }
-        }
 
-        #[cfg(windows)]
-        if self.close_after_elevation || self.iso_status_message.as_deref().is_some_and(|message| {
-            message.starts_with("Для DISM нужны права администратора")
-                || message.starts_with("Не удалось проверить права администратора")
-        }) {
-            return;
+            if !elevation_available || self.close_after_elevation {
+                return;
+            }
         }
 
         let (sender, receiver) = mpsc::channel();
