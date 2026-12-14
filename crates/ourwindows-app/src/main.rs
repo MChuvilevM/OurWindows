@@ -937,22 +937,20 @@ impl OurWindowsApp {
             match is_process_elevated() {
                 Ok(true) => elevation_available = true,
                 Ok(false) => match self.write_elevated_inspection_request() {
-                    Ok(request_file) => {
-                        match relaunch_elevated_for_inspection(&request_file) {
-                            Ok(()) => {
-                                self.iso_status_message = Some(
-                                    "Запущена копия OurWindows с правами администратора. Подтвердите запрос UAC.".to_owned(),
-                                );
-                                self.close_after_elevation = true;
-                            }
-                            Err(error) => {
-                                let _ = std::fs::remove_file(&request_file);
-                                self.iso_status_message = Some(format!(
-                                    "Для DISM нужны права администратора. Не удалось запросить повышение прав: {error}"
-                                ));
-                            }
+                    Ok(request_file) => match relaunch_elevated_for_inspection(&request_file) {
+                        Ok(()) => {
+                            self.iso_status_message = Some(
+                                "Запущена копия OurWindows с правами администратора. Подтвердите запрос UAC.".to_owned(),
+                            );
+                            self.close_after_elevation = true;
                         }
-                    }
+                        Err(error) => {
+                            let _ = std::fs::remove_file(&request_file);
+                            self.iso_status_message = Some(format!(
+                                "Для DISM нужны права администратора. Не удалось запросить повышение прав: {error}"
+                            ));
+                        }
+                    },
                     Err(error) => {
                         self.iso_status_message = Some(format!(
                             "Не удалось сохранить выбранные пути перед запросом UAC: {error}"
@@ -1217,8 +1215,7 @@ fn startup_iso_request_argument() -> Option<PathBuf> {
 
 fn read_iso_startup_request(request_file: &std::path::Path) -> Result<[String; 6], String> {
     const HEADER: &str = "OURWINDOWS_ISO_INSPECTION_V1";
-    let contents =
-        std::fs::read_to_string(request_file).map_err(|error| error.to_string())?;
+    let contents = std::fs::read_to_string(request_file).map_err(|error| error.to_string())?;
     let _ = std::fs::remove_file(request_file);
 
     let mut lines = contents.split('\n');
