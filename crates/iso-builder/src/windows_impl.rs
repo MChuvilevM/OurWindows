@@ -662,8 +662,10 @@ fn add_driver_packages_to_image(
     mounted.commit()?;
 
     // Читаем состояние уже зафиксированного WIM.
-    let verification_directory =
-        workspace.join(format!("driver-verification-mount-{}", exported_image.index));
+    let verification_directory = workspace.join(format!(
+        "driver-verification-mount-{}",
+        exported_image.index
+    ));
     let mut verification_mount =
         MountedWim::mount(dism, wim_file, exported_image.index, verification_directory)?;
     let after = dism.get_driver_packages(verification_mount.path())?;
@@ -2370,10 +2372,8 @@ mod disk_space_tests {
 
     #[test]
     fn driver_source_reserves_space_for_selected_editions() {
-        let no_drivers =
-            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 1);
-        let with_drivers =
-            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 500, 2);
+        let no_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 1);
+        let with_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 500, 2);
 
         assert!(with_drivers.workspace_bytes > no_drivers.workspace_bytes);
         assert!(with_drivers.output_bytes > no_drivers.output_bytes);

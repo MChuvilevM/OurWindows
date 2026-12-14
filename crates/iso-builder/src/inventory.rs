@@ -248,7 +248,10 @@ Release Type : Language Pack
 
         assert_eq!(drivers.len(), 1);
         assert_eq!(drivers[0].published_name, "oem12.inf");
-        assert_eq!(drivers[0].original_file_name.as_deref(), Some("network.inf"));
+        assert_eq!(
+            drivers[0].original_file_name.as_deref(),
+            Some("network.inf")
+        );
         assert_eq!(drivers[0].inbox.as_deref(), Some("No"));
         assert_eq!(drivers[0].provider_name.as_deref(), Some("Example"));
     }
