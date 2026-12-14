@@ -1811,10 +1811,7 @@ mod appx_removal_tests {
                 resource_id: None,
             },
         ];
-        let selected = vec![
-            "Microsoft.BingNews".to_owned(),
-            "Microsoft.WindowsCalculator".to_owned(),
-        ];
+        let selected = vec!["Microsoft.BingNews".to_owned()];
 
         assert_eq!(
             selected_appx_packages_remaining(&packages, &selected),
