@@ -388,7 +388,7 @@ pub enum IsoBuilderError {
     #[error("не удалось найти DISM.exe в Windows")]
     DismNotFound,
     #[error(
-        "не удалось найти oscdimg.exe. Установите Windows ADK Deployment Tools или укажите путь к oscdimg.exe"
+        "не найден oscdimg.exe. Установите компонент Windows ADK «Deployment Tools» или выберите oscdimg.exe вручную"
     )]
     OscdimgNotFound,
     #[error("не удалось определить букву диска смонтированного ISO")]
