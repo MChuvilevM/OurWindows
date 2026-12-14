@@ -1193,7 +1193,8 @@ where
     let (inspection, source_install_image) = inspect_mounted_iso(&mounted, &dism)?;
     validate_selected_images(&inspection.images, &plan.selected_image_indices)?;
     let boot_image_count = if driver_source.is_some() {
-        dism.get_images(&mounted.root.join("sources").join("boot.wim"))?.len() as u64
+        dism.get_images(&mounted.root.join("sources").join("boot.wim"))?
+            .len() as u64
     } else {
         0
     };
