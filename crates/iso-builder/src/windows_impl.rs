@@ -2256,8 +2256,8 @@ mod appx_removal_tests {
 #[cfg(test)]
 mod optional_feature_tests {
     use super::{
-        optional_features_not_disabled, selected_enabled_optional_features,
-        validate_optional_feature_selection,
+        newly_added_driver_packages, optional_features_not_disabled,
+        selected_enabled_optional_features, validate_optional_feature_selection,
     };
     use crate::{IsoBuilderError, OptionalFeatureInventory, WINDOWS_FEATURE_OPTIONS};
 
