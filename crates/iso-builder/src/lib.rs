@@ -85,6 +85,8 @@ pub struct IsoBuildPlan {
     pub selected_image_indices: Vec<u32>,
     /// Семейства Appx из allowlist, provisioning которых нужно удалить.
     pub remove_provisioned_appx_families: Vec<String>,
+    /// Имена компонентов Windows из allowlist, которые нужно отключить без удаления payload.
+    pub disable_optional_features: Vec<String>,
     /// Отдельная рабочая папка. Она должна отсутствовать или быть пустой.
     pub workspace_directory: PathBuf,
     /// Путь итогового ISO. Существующие файлы не перезаписываются.
@@ -160,6 +162,8 @@ pub struct ImageInventory {
     pub provisioned_appx_packages: Vec<ProvisionedAppxInventory>,
     /// Полные PackageName, provisioning которых удалён при текущей сборке.
     pub removed_provisioned_appx_packages: Vec<String>,
+    /// Имена компонентов Windows, отключённых при текущей сборке.
+    pub disabled_optional_features: Vec<String>,
     pub optional_features: Vec<OptionalFeatureInventory>,
     pub driver_packages: Vec<WindowsDriverInventory>,
     pub servicing_packages: Vec<ServicingPackageInventory>,
@@ -256,6 +260,44 @@ pub const APPX_REMOVAL_OPTIONS: &[AppxRemovalOption] = &[
     },
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowsFeatureOption {
+    /// Точное имя optional feature, возвращаемое DISM.
+    pub feature_name: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+}
+
+/// Ограниченный список необязательных компонентов. Все пункты выключены по умолчанию.
+/// Payload не удаляется: DISM только отключает выбранный компонент.
+pub const WINDOWS_FEATURE_OPTIONS: &[WindowsFeatureOption] = &[
+    WindowsFeatureOption {
+        feature_name: "TelnetClient",
+        label: "Клиент Telnet",
+        description: "Устаревший клиент удалённого терминала без шифрования. Отключайте, если он не нужен.",
+    },
+    WindowsFeatureOption {
+        feature_name: "TFTP",
+        label: "Клиент TFTP",
+        description: "Клиент простого протокола передачи файлов. Может требоваться для сетевого оборудования.",
+    },
+    WindowsFeatureOption {
+        feature_name: "MicrosoftWindowsPowerShellV2Root",
+        label: "Windows PowerShell 2.0",
+        description: "Устаревший движок PowerShell. Отключение может нарушить старые сценарии и инструменты.",
+    },
+    WindowsFeatureOption {
+        feature_name: "WorkFolders-Client",
+        label: "Клиент «Рабочие папки»",
+        description: "Корпоративная синхронизация файлов. Не отключайте, если используете Work Folders.",
+    },
+    WindowsFeatureOption {
+        feature_name: "Printing-XPSServices-Features",
+        label: "Службы XPS",
+        description: "Поддержка печати и просмотра XPS-документов. Отключение затронет эти сценарии.",
+    },
+];
+
 #[derive(Debug, Error)]
 pub enum IsoBuilderError {
     #[error("создание и обслуживание ISO поддерживается только в Windows")]
@@ -280,6 +322,10 @@ pub enum IsoBuilderError {
     UnknownAppxRemovalFamily(String),
     #[error("семейство Appx выбрано несколько раз: {0}")]
     DuplicateAppxRemovalFamily(String),
+    #[error("неизвестный компонент Windows для отключения: {0}")]
+    UnknownOptionalFeature(String),
+    #[error("компонент Windows выбран несколько раз: {0}")]
+    DuplicateOptionalFeature(String),
     #[error("индекс редакции указан несколько раз: {0}")]
     DuplicateImageIndex(u32),
     #[error("редакция с индексом {0} отсутствует в исходном образе")]

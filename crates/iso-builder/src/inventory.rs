@@ -70,6 +70,18 @@ pub(crate) fn parse_provisioned_appx_packages(appx_output: &str) -> Vec<Provisio
         .collect()
 }
 
+pub(crate) fn parse_optional_features(feature_output: &str) -> Vec<OptionalFeatureInventory> {
+    parse_records(feature_output, "featurename")
+        .into_iter()
+        .filter_map(|record| {
+            Some(OptionalFeatureInventory {
+                name: field(&record, "featurename")?,
+                state: field(&record, "state"),
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn parse_image_inventory(
     source_index: u32,
     exported_index: u32,
@@ -81,15 +93,7 @@ pub(crate) fn parse_image_inventory(
 ) -> ImageInventory {
     let provisioned_appx_packages = parse_provisioned_appx_packages(appx_output);
 
-    let optional_features = parse_records(feature_output, "featurename")
-        .into_iter()
-        .filter_map(|record| {
-            Some(OptionalFeatureInventory {
-                name: field(&record, "featurename")?,
-                state: field(&record, "state"),
-            })
-        })
-        .collect();
+    let optional_features = parse_optional_features(feature_output);
 
     let driver_packages = parse_records(driver_output, "publishedname")
         .into_iter()
@@ -124,6 +128,7 @@ pub(crate) fn parse_image_inventory(
         image_name,
         provisioned_appx_packages,
         removed_provisioned_appx_packages: Vec::new(),
+        disabled_optional_features: Vec::new(),
         optional_features,
         driver_packages,
         servicing_packages,
@@ -132,7 +137,7 @@ pub(crate) fn parse_image_inventory(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_image_inventory, parse_provisioned_appx_packages};
+    use super::{parse_image_inventory, parse_optional_features, parse_provisioned_appx_packages};
 
     #[test]
     fn parses_all_inventory_categories() {
@@ -226,6 +231,18 @@ Release Type : Language Pack
             inventory.servicing_packages[1].state.as_deref(),
             Some("Staged")
         );
+    }
+
+    #[test]
+    fn parses_optional_feature_states_for_servicing() {
+        let output = "Feature Name : TelnetClient\nState : Enabled\n\nFeature Name : TFTP\nState : Disabled";
+        let features = parse_optional_features(output);
+
+        assert_eq!(features.len(), 2);
+        assert_eq!(features[0].name, "TelnetClient");
+        assert_eq!(features[0].state.as_deref(), Some("Enabled"));
+        assert_eq!(features[1].name, "TFTP");
+        assert_eq!(features[1].state.as_deref(), Some("Disabled"));
     }
 
     #[test]

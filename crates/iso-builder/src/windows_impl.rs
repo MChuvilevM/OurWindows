@@ -8,10 +8,13 @@ use std::{
 };
 
 use crate::{
-    APPX_REMOVAL_OPTIONS, BuildProgress, BuildStage, ImageInventory, InstallImageKind,
-    IsoBuildPlan, IsoBuildReport, IsoBuilderError, IsoInspection, WindowsImageInfo,
+    APPX_REMOVAL_OPTIONS, WINDOWS_FEATURE_OPTIONS, BuildProgress, BuildStage, ImageInventory,
+    InstallImageKind, IsoBuildPlan, IsoBuildReport, IsoBuilderError, IsoInspection,
+    WindowsImageInfo,
     dism::parse_dism_image_info,
-    inventory::{parse_image_inventory, parse_provisioned_appx_packages},
+    inventory::{
+        parse_image_inventory, parse_optional_features, parse_provisioned_appx_packages,
+    },
 };
 use serde::Serialize;
 
@@ -285,6 +288,31 @@ impl DismClient {
         Ok(())
     }
 
+    fn get_optional_features(
+        &self,
+        mount_directory: &Path,
+    ) -> Result<Vec<crate::OptionalFeatureInventory>, IsoBuilderError> {
+        let output = self.run(vec![
+            path_argument("/Image:", mount_directory),
+            OsString::from("/Get-Features"),
+            OsString::from("/Format:List"),
+        ])?;
+        Ok(parse_optional_features(&output))
+    }
+
+    fn disable_optional_feature(
+        &self,
+        mount_directory: &Path,
+        feature_name: &str,
+    ) -> Result<(), IsoBuilderError> {
+        self.run(vec![
+            path_argument("/Image:", mount_directory),
+            OsString::from("/Disable-Feature"),
+            OsString::from(format!("/FeatureName:{feature_name}")),
+        ])?;
+        Ok(())
+    }
+
     fn read_image_inventory(
         &self,
         mount_directory: &Path,
@@ -513,6 +541,130 @@ fn validate_appx_removal_selection(families: &[String]) -> Result<(), IsoBuilder
         }
     }
     Ok(())
+}
+
+fn validate_optional_feature_selection(names: &[String]) -> Result<(), IsoBuilderError> {
+    let mut seen = std::collections::HashSet::new();
+    for name in names {
+        let normalized = name.to_ascii_lowercase();
+        if !seen.insert(normalized) {
+            return Err(IsoBuilderError::DuplicateOptionalFeature(name.clone()));
+        }
+        if !WINDOWS_FEATURE_OPTIONS
+            .iter()
+            .any(|option| option.feature_name.eq_ignore_ascii_case(name))
+        {
+            return Err(IsoBuilderError::UnknownOptionalFeature(name.clone()));
+        }
+    }
+    Ok(())
+}
+
+fn selected_enabled_optional_features(
+    features: &[crate::OptionalFeatureInventory],
+    selected_names: &[String],
+) -> Result<Vec<String>, IsoBuilderError> {
+    let mut enabled = Vec::new();
+    for selected_name in selected_names {
+        let Some(feature) = features
+            .iter()
+            .find(|feature| feature.name.eq_ignore_ascii_case(selected_name))
+        else {
+            // Компонент может отсутствовать в конкретной редакции Windows.
+            continue;
+        };
+        match feature.state.as_deref().map(str::trim) {
+            Some(state) if state.eq_ignore_ascii_case("Enabled") => {
+                enabled.push(feature.name.clone());
+            }
+            Some(state)
+                if state.eq_ignore_ascii_case("Disabled")
+                    || state.eq_ignore_ascii_case("Disabled with Payload Removed")
+                    || state.eq_ignore_ascii_case("DisabledWithPayloadRemoved") => {}
+            state => {
+                return Err(IsoBuilderError::VerificationFailed(format!(
+                    "невозможно безопасно отключить компонент {}: состояние DISM {:?}",
+                    feature.name, state
+                )));
+            }
+        }
+    }
+    enabled.sort_unstable_by_key(|name| name.to_ascii_lowercase());
+    enabled.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+    Ok(enabled)
+}
+
+fn optional_features_not_disabled(
+    features: &[crate::OptionalFeatureInventory],
+    disabled_names: &[String],
+) -> Vec<String> {
+    let mut remaining = disabled_names
+        .iter()
+        .filter_map(|name| {
+            let Some(feature) = features
+                .iter()
+                .find(|feature| feature.name.eq_ignore_ascii_case(name))
+            else {
+                return Some(format!("{name} (не найден после фиксации WIM)"));
+            };
+            let disabled = feature.state.as_deref().is_some_and(|state| {
+                state.trim().eq_ignore_ascii_case("Disabled")
+                    || state.trim().eq_ignore_ascii_case("Disabled with Payload Removed")
+                    || state.trim().eq_ignore_ascii_case("DisabledWithPayloadRemoved")
+            });
+            (!disabled).then(|| {
+                format!(
+                    "{} (состояние: {})",
+                    feature.name,
+                    feature.state.as_deref().unwrap_or("неизвестно")
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    remaining.sort_unstable();
+    remaining
+}
+
+fn disable_optional_features(
+    dism: &DismClient,
+    wim_file: &Path,
+    exported_image: &WindowsImageInfo,
+    selected_names: &[String],
+    workspace: &Path,
+) -> Result<Vec<String>, IsoBuilderError> {
+    let mount_directory = workspace.join(format!("feature-servicing-mount-{}", exported_image.index));
+    let mut mounted =
+        MountedWim::mount_for_servicing(dism, wim_file, exported_image.index, mount_directory)?;
+
+    let features = dism.get_optional_features(mounted.path())?;
+    let enabled = selected_enabled_optional_features(&features, selected_names)?;
+    if enabled.is_empty() {
+        mounted.dismount()?;
+        return Ok(enabled);
+    }
+
+    for feature_name in &enabled {
+        dism.disable_optional_feature(mounted.path(), feature_name)?;
+    }
+    mounted.commit()?;
+
+    // Сверяем фактическое состояние после записи изменений в WIM.
+    let verification_directory =
+        workspace.join(format!("feature-verification-mount-{}", exported_image.index));
+    let mut verification_mount =
+        MountedWim::mount(dism, wim_file, exported_image.index, verification_directory)?;
+    let features_after = dism.get_optional_features(verification_mount.path())?;
+    let remaining = optional_features_not_disabled(&features_after, &enabled);
+    verification_mount.dismount()?;
+
+    if !remaining.is_empty() {
+        return Err(IsoBuilderError::VerificationFailed(format!(
+            "после фиксации WIM компоненты не отключены: {}",
+            remaining.join(", ")
+        )));
+    }
+
+    Ok(enabled)
 }
 
 fn collect_image_inventory(
@@ -833,6 +985,7 @@ where
         return Err(IsoBuilderError::NoImagesSelected);
     }
     validate_appx_removal_selection(&plan.remove_provisioned_appx_families)?;
+    validate_optional_feature_selection(&plan.disable_optional_features)?;
     validate_output_path(&plan.output_iso)?;
     let oscdimg = plan
         .oscdimg_path
@@ -968,7 +1121,10 @@ where
     )?;
 
     let mut removed_appx_by_image = std::collections::BTreeMap::new();
-    if !plan.remove_provisioned_appx_families.is_empty() {
+    let mut disabled_features_by_image = std::collections::BTreeMap::new();
+    if !plan.remove_provisioned_appx_families.is_empty()
+        || !plan.disable_optional_features.is_empty()
+    {
         report_progress(BuildProgress {
             stage: BuildStage::Servicing,
             message: "Применение выбранных действий к offline-редакциям Windows".to_owned(),
@@ -977,14 +1133,32 @@ where
         });
 
         for (position, exported_image) in exported_metadata.iter().enumerate() {
-            let removed = remove_provisioned_appx_packages(
-                &dism,
-                &destination_wim,
-                exported_image,
-                &plan.remove_provisioned_appx_families,
-                &workspace,
-            )?;
+            let removed = if plan.remove_provisioned_appx_families.is_empty() {
+                Vec::new()
+            } else {
+                remove_provisioned_appx_packages(
+                    &dism,
+                    &destination_wim,
+                    exported_image,
+                    &plan.remove_provisioned_appx_families,
+                    &workspace,
+                )?
+            };
             removed_appx_by_image.insert(exported_image.index, removed);
+
+            let disabled = if plan.disable_optional_features.is_empty() {
+                Vec::new()
+            } else {
+                disable_optional_features(
+                    &dism,
+                    &destination_wim,
+                    exported_image,
+                    &plan.disable_optional_features,
+                    &workspace,
+                )?
+            };
+            disabled_features_by_image.insert(exported_image.index, disabled);
+
             report_progress(BuildProgress {
                 stage: BuildStage::Servicing,
                 message: format!("Обслуживание завершено: {}", exported_image.name),
@@ -1026,6 +1200,9 @@ where
             &workspace,
         )?;
         inventory.removed_provisioned_appx_packages = removed_appx_by_image
+            .remove(&exported_image.index)
+            .unwrap_or_default();
+        inventory.disabled_optional_features = disabled_features_by_image
             .remove(&exported_image.index)
             .unwrap_or_default();
         report_progress(BuildProgress {
@@ -1142,11 +1319,12 @@ where
             driver_packages_count: inventory.driver_packages.len(),
             servicing_packages_count: inventory.servicing_packages.len(),
             removed_provisioned_appx_count: inventory.removed_provisioned_appx_packages.len(),
+            disabled_optional_feature_count: inventory.disabled_optional_features.len(),
         });
     }
 
     let manifest = IsoBuildManifest {
-        schema_version: 1,
+        schema_version: 2,
         generated_at_unix_seconds: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -1378,6 +1556,7 @@ struct ManifestImage {
     driver_packages_count: usize,
     servicing_packages_count: usize,
     removed_provisioned_appx_count: usize,
+    disabled_optional_feature_count: usize,
 }
 
 fn file_name_or_fallback(path: &Path, fallback: &str) -> String {
@@ -1859,6 +2038,67 @@ mod appx_removal_tests {
             error,
             IsoBuilderError::DuplicateAppxRemovalFamily(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod optional_feature_tests {
+    use super::{
+        optional_features_not_disabled, selected_enabled_optional_features,
+        validate_optional_feature_selection,
+    };
+    use crate::{IsoBuilderError, OptionalFeatureInventory, WINDOWS_FEATURE_OPTIONS};
+
+    fn feature(name: &str, state: &str) -> OptionalFeatureInventory {
+        OptionalFeatureInventory {
+            name: name.to_owned(),
+            state: Some(state.to_owned()),
+        }
+    }
+
+    #[test]
+    fn only_selected_enabled_features_are_scheduled_for_disabling() {
+        let features = vec![
+            feature("TelnetClient", "Enabled"),
+            feature("TFTP", "Disabled"),
+        ];
+        let selected = vec!["TelnetClient".to_owned(), "TFTP".to_owned()];
+        assert_eq!(
+            selected_enabled_optional_features(&features, &selected).unwrap(),
+            ["TelnetClient"]
+        );
+    }
+
+    #[test]
+    fn absent_features_are_skipped_and_unexpected_states_fail_closed() {
+        let selected = vec!["TelnetClient".to_owned(), "TFTP".to_owned()];
+        let features = vec![feature("TelnetClient", "Enable Pending")];
+        assert!(selected_enabled_optional_features(&features, &selected).is_err());
+
+        let absent = vec!["TFTP".to_owned()];
+        assert!(selected_enabled_optional_features(&[], &absent).unwrap().is_empty());
+    }
+
+    #[test]
+    fn verification_requires_each_changed_feature_to_be_disabled() {
+        let names = vec!["TelnetClient".to_owned(), "TFTP".to_owned()];
+        let after = vec![feature("TelnetClient", "Disabled")];
+        let remaining = optional_features_not_disabled(&after, &names);
+        assert_eq!(remaining, ["TFTP (не найден после фиксации WIM)"]);
+    }
+
+    #[test]
+    fn selection_only_accepts_known_unique_features() {
+        let name = WINDOWS_FEATURE_OPTIONS[0].feature_name.to_owned();
+        assert!(validate_optional_feature_selection(std::slice::from_ref(&name)).is_ok());
+
+        let unknown =
+            validate_optional_feature_selection(&["UnknownFeature".to_owned()]).unwrap_err();
+        assert!(matches!(unknown, IsoBuilderError::UnknownOptionalFeature(_)));
+
+        let duplicate =
+            validate_optional_feature_selection(&[name.clone(), name]).unwrap_err();
+        assert!(matches!(duplicate, IsoBuilderError::DuplicateOptionalFeature(_)));
     }
 }
 

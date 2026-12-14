@@ -4,8 +4,8 @@ mod system_info;
 
 use eframe::egui;
 use iso_builder::{
-    APPX_REMOVAL_OPTIONS, BuildProgress, BuildStage, IsoBuildPlan, IsoBuildReport, IsoInspection,
-    build_iso, find_oscdimg, inspect_iso,
+    APPX_REMOVAL_OPTIONS, WINDOWS_FEATURE_OPTIONS, BuildProgress, BuildStage, IsoBuildPlan,
+    IsoBuildReport, IsoInspection, build_iso, find_oscdimg, inspect_iso,
 };
 use ourwindows_core::config::AppConfig;
 use performance_engine::{
@@ -42,6 +42,7 @@ struct OurWindowsApp {
     iso_inspection: Option<IsoInspection>,
     iso_selected_image_indices: Vec<u32>,
     iso_appx_removal_families: Vec<String>,
+    iso_feature_disable_names: Vec<String>,
     iso_status_message: Option<String>,
     iso_progress: Option<BuildProgress>,
     iso_build_report: Option<IsoBuildReport>,
@@ -140,6 +141,7 @@ impl Default for OurWindowsApp {
             iso_inspection: None,
             iso_selected_image_indices: Vec::new(),
             iso_appx_removal_families: Vec::new(),
+            iso_feature_disable_names: Vec::new(),
             iso_status_message: None,
             iso_progress: None,
             iso_build_report: None,
@@ -720,6 +722,34 @@ impl OurWindowsApp {
                 ));
             }
 
+            ui.add_space(12.0);
+            ui.separator();
+            ui.heading("Необязательные компоненты Windows");
+            ui.label("Все пункты выключены по умолчанию. Выбирайте только те компоненты, которые точно не используете.");
+            for option in WINDOWS_FEATURE_OPTIONS {
+                let mut selected = self
+                    .iso_feature_disable_names
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(option.feature_name));
+                if ui.checkbox(&mut selected, option.label).changed() {
+                    if selected {
+                        self.iso_feature_disable_names
+                            .push(option.feature_name.to_owned());
+                    } else {
+                        self.iso_feature_disable_names
+                            .retain(|name| !name.eq_ignore_ascii_case(option.feature_name));
+                    }
+                }
+                ui.small(option.description);
+            }
+            if !self.iso_feature_disable_names.is_empty() {
+                ui.label(format!(
+                    "Выбрано компонентов для отключения: {}",
+                    self.iso_feature_disable_names.len()
+                ));
+                ui.small("Компоненты будут только отключены. Payload не удаляется, чтобы сохранить возможность восстановления.");
+            }
+
             if !selected_source_matches {
                 ui.colored_label(
                     egui::Color32::LIGHT_RED,
@@ -787,11 +817,12 @@ impl OurWindowsApp {
                 ));
                 for inventory in &report.inventories {
                     ui.small(format!(
-                        "{}: Appx {}, удалено Appx {}, компоненты {}, драйверы {}, пакеты {}",
+                        "{}: Appx {}, удалено Appx {}, компонентов {}, отключено компонентов {}, драйверов {}, пакетов {}",
                         inventory.image_name,
                         inventory.provisioned_appx_packages.len(),
                         inventory.removed_provisioned_appx_packages.len(),
                         inventory.optional_features.len(),
+                        inventory.disabled_optional_features.len(),
                         inventory.driver_packages.len(),
                         inventory.servicing_packages.len()
                     ));
@@ -805,7 +836,7 @@ impl OurWindowsApp {
         ui.add_space(16.0);
         ui.separator();
         ui.small("Требуется Windows и DISM. Для создания загрузочного ISO нужен oscdimg.exe из Windows ADK (Deployment Tools). На диске должно быть достаточно места для копии установочных файлов, нового WIM и итогового ISO.");
-        ui.small("Удаление Appx выполняется только по отмеченным пунктам и только в копии install.wim. Исходный ISO не меняется; существующие пользовательские профили не затрагиваются.");
+        ui.small("Appx удаляются только из provisioning в копии install.wim. Компоненты Windows отключаются только по явному выбору, без удаления payload. Исходный ISO не меняется.");
     }
 
     fn start_iso_picker(&mut self, kind: IsoPickerKind) {
@@ -835,6 +866,8 @@ impl OurWindowsApp {
         self.iso_worker_running = true;
         self.iso_inspection = None;
         self.iso_selected_image_indices.clear();
+        self.iso_appx_removal_families.clear();
+        self.iso_feature_disable_names.clear();
         self.iso_progress = None;
         self.iso_build_report = None;
         self.iso_status_message =
@@ -859,6 +892,7 @@ impl OurWindowsApp {
             source_iso: inspection.source_iso.clone(),
             selected_image_indices: self.iso_selected_image_indices.clone(),
             remove_provisioned_appx_families: self.iso_appx_removal_families.clone(),
+            disable_optional_features: self.iso_feature_disable_names.clone(),
             workspace_directory: PathBuf::from(self.iso_workspace_path.trim()),
             output_iso: PathBuf::from(self.iso_output_path.trim()),
             oscdimg_path: if self.iso_oscdimg_path.trim().is_empty() {
@@ -933,6 +967,8 @@ impl OurWindowsApp {
                             self.iso_source_path = selected_path;
                             self.iso_inspection = None;
                             self.iso_selected_image_indices.clear();
+                            self.iso_appx_removal_families.clear();
+                            self.iso_feature_disable_names.clear();
                         }
                         IsoPickerKind::Workspace => self.iso_workspace_path = selected_path,
                         IsoPickerKind::OutputIso => self.iso_output_path = selected_path,
