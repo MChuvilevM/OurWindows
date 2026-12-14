@@ -675,7 +675,6 @@ fn add_driver_packages_to_image(
     Ok(added)
 }
 
-
 #[derive(Serialize)]
 struct BootWimImageManifest {
     index: u32,
@@ -1396,12 +1395,8 @@ where
             total: None,
         });
         let boot_wim = media_directory.join("sources").join("boot.wim");
-        let added = add_driver_packages_to_boot_wim(
-            &dism,
-            &boot_wim,
-            &driver_source.path,
-            &workspace,
-        )?;
+        let added =
+            add_driver_packages_to_boot_wim(&dism, &boot_wim, &driver_source.path, &workspace)?;
         report_progress(BuildProgress {
             stage: BuildStage::Servicing,
             message: format!("Обслуживание boot.wim завершено: {} индексов", added.len()),
