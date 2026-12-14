@@ -888,6 +888,42 @@ impl OurWindowsApp {
         });
     }
 
+    fn write_elevated_inspection_request(&self) -> Result<PathBuf, String> {
+        const HEADER: &str = "OURWINDOWS_ISO_INSPECTION_V1";
+        let values = [
+            &self.iso_source_path,
+            &self.iso_workspace_path,
+            &self.iso_output_path,
+            &self.iso_oscdimg_path,
+            &self.iso_driver_directory,
+            &self.iso_update_manifest,
+        ];
+
+        if values
+            .iter()
+            .any(|value| value.contains(['\\r', '\\n']))
+        {
+            return Err("пути не должны содержать символы новой строки".to_owned());
+        }
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let request_file = std::env::temp_dir().join(format!(
+            "ourwindows-iso-inspect-{}-{nonce}.txt",
+            std::process::id()
+        ));
+
+        let mut contents = HEADER.to_owned();
+        for value in values {
+            contents.push('\\n');
+            contents.push_str(value);
+        }
+        std::fs::write(&request_file, contents).map_err(|error| error.to_string())?;
+        Ok(request_file)
+    }
+
     fn start_iso_inspection(&mut self) {
         if self.iso_worker_running {
             return;
@@ -900,16 +936,26 @@ impl OurWindowsApp {
             let mut elevation_available = false;
             match is_process_elevated() {
                 Ok(true) => elevation_available = true,
-                Ok(false) => match relaunch_elevated_for_inspection(&source_iso) {
-                    Ok(()) => {
-                        self.iso_status_message = Some(
-                            "Запущена копия OurWindows с правами администратора. Подтвердите запрос UAC.".to_owned(),
-                        );
-                        self.close_after_elevation = true;
+                Ok(false) => match self.write_elevated_inspection_request() {
+                    Ok(request_file) => {
+                        match relaunch_elevated_for_inspection(&request_file) {
+                            Ok(()) => {
+                                self.iso_status_message = Some(
+                                    "Запущена копия OurWindows с правами администратора. Подтвердите запрос UAC.".to_owned(),
+                                );
+                                self.close_after_elevation = true;
+                            }
+                            Err(error) => {
+                                let _ = std::fs::remove_file(&request_file);
+                                self.iso_status_message = Some(format!(
+                                    "Для DISM нужны права администратора. Не удалось запросить повышение прав: {error}"
+                                ));
+                            }
+                        }
                     }
                     Err(error) => {
                         self.iso_status_message = Some(format!(
-                            "Для DISM нужны права администратора. Не удалось запросить повышение прав: {error}"
+                            "Не удалось сохранить выбранные пути перед запросом UAC: {error}"
                         ));
                     }
                 },
@@ -1159,14 +1205,44 @@ fn config_path() -> PathBuf {
     home.join(".config").join("ourwindows").join("config.toml")
 }
 
-fn startup_iso_argument() -> Option<PathBuf> {
+fn startup_iso_request_argument() -> Option<PathBuf> {
     let mut arguments = std::env::args_os().skip(1);
     while let Some(argument) = arguments.next() {
-        if argument == std::ffi::OsStr::new("--inspect-iso") {
+        if argument == std::ffi::OsStr::new("--iso-startup-request") {
             return arguments.next().map(PathBuf::from);
         }
     }
     None
+}
+
+fn read_iso_startup_request(request_file: &std::path::Path) -> Result<[String; 6], String> {
+    const HEADER: &str = "OURWINDOWS_ISO_INSPECTION_V1";
+    let contents =
+        std::fs::read_to_string(request_file).map_err(|error| error.to_string())?;
+    let _ = std::fs::remove_file(request_file);
+
+    let mut lines = contents.split('\\n');
+    if lines.next() != Some(HEADER) {
+        return Err("неверный формат файла восстановления параметров".to_owned());
+    }
+
+    let mut values = Vec::with_capacity(6);
+    for _ in 0..6 {
+        values.push(
+            lines
+                .next()
+                .ok_or_else(|| "файл восстановления содержит не все поля".to_owned())?
+                .to_owned(),
+        );
+    }
+
+    if lines.next().is_some() {
+        return Err("файл восстановления содержит лишние данные".to_owned());
+    }
+
+    values
+        .try_into()
+        .map_err(|_| "не удалось восстановить параметры сборки".to_owned())
 }
 
 #[cfg(windows)]
@@ -1210,10 +1286,10 @@ $ErrorActionPreference = 'Stop'
 }
 
 #[cfg(windows)]
-fn relaunch_elevated_for_inspection(source_iso: &std::path::Path) -> Result<(), String> {
+fn relaunch_elevated_for_inspection(request_file: &std::path::Path) -> Result<(), String> {
     const SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
-$arguments = '--inspect-iso "' + $env:OURWINDOWS_SOURCE_ISO + '"'
+$arguments = '--iso-startup-request "' + $env:OURWINDOWS_REQUEST_FILE + '"'
 $workingDirectory = Split-Path -Parent $env:OURWINDOWS_APP_EXE
 Start-Process -FilePath $env:OURWINDOWS_APP_EXE -ArgumentList $arguments -WorkingDirectory $workingDirectory -Verb RunAs | Out-Null
 "#;
@@ -1228,7 +1304,7 @@ Start-Process -FilePath $env:OURWINDOWS_APP_EXE -ArgumentList $arguments -Workin
             SCRIPT,
         ])
         .env("OURWINDOWS_APP_EXE", executable)
-        .env("OURWINDOWS_SOURCE_ISO", source_iso)
+        .env("OURWINDOWS_REQUEST_FILE", request_file)
         .output()
         .map_err(|error| error.to_string())?;
 
@@ -1437,16 +1513,32 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    let startup_iso = startup_iso_argument();
+    let startup_request = startup_iso_request_argument();
 
     eframe::run_native(
         "OurWindows",
         options,
         Box::new(move |_cc| {
             let mut app = OurWindowsApp::default();
-            if let Some(source_iso) = startup_iso {
-                app.iso_source_path = source_iso.to_string_lossy().into_owned();
-                app.auto_inspect_iso = true;
+            if let Some(request_file) = startup_request {
+                match read_iso_startup_request(&request_file) {
+                    Ok([source_iso, workspace, output, oscdimg, drivers, updates]) => {
+                        app.iso_source_path = source_iso;
+                        app.iso_workspace_path = workspace;
+                        app.iso_output_path = output;
+                        app.iso_oscdimg_path = oscdimg;
+                        app.iso_driver_directory = drivers;
+                        app.iso_update_manifest = updates;
+                        app.page = Page::IsoBuilder;
+                        app.auto_inspect_iso = true;
+                    }
+                    Err(error) => {
+                        app.page = Page::IsoBuilder;
+                        app.iso_status_message = Some(format!(
+                            "Не удалось восстановить параметры после запроса UAC: {error}"
+                        ));
+                    }
+                }
             }
             Ok(Box::new(app))
         }),
