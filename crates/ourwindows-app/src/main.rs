@@ -901,7 +901,7 @@ impl OurWindowsApp {
 
         if values
             .iter()
-            .any(|value| value.contains(['\\r', '\\n']))
+            .any(|value| value.contains('\r') || value.contains('\n'))
         {
             return Err("пути не должны содержать символы новой строки".to_owned());
         }
@@ -917,7 +917,7 @@ impl OurWindowsApp {
 
         let mut contents = HEADER.to_owned();
         for value in values {
-            contents.push('\\n');
+            contents.push('\n');
             contents.push_str(value);
         }
         std::fs::write(&request_file, contents).map_err(|error| error.to_string())?;
@@ -1221,7 +1221,7 @@ fn read_iso_startup_request(request_file: &std::path::Path) -> Result<[String; 6
         std::fs::read_to_string(request_file).map_err(|error| error.to_string())?;
     let _ = std::fs::remove_file(request_file);
 
-    let mut lines = contents.split('\\n');
+    let mut lines = contents.split('\n');
     if lines.next() != Some(HEADER) {
         return Err("неверный формат файла восстановления параметров".to_owned());
     }
