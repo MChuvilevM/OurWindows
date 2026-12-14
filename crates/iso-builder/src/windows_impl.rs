@@ -1623,7 +1623,7 @@ mod manifest_tests {
 
     fn sample_manifest() -> IsoBuildManifest {
         IsoBuildManifest {
-            schema_version: 1,
+            schema_version: 2,
             generated_at_unix_seconds: 1_800_000_000,
             source_iso_file: "Windows.iso".to_owned(),
             source_iso_size_bytes: 10_000,
@@ -1653,6 +1653,7 @@ mod manifest_tests {
                 driver_packages_count: 3,
                 servicing_packages_count: 180,
                 removed_provisioned_appx_count: 2,
+                disabled_optional_feature_count: 3,
             }],
         }
     }
@@ -1667,6 +1668,7 @@ mod manifest_tests {
         assert!(serialized.contains("dism_version"));
         assert!(serialized.contains("inventory_file"));
         assert!(serialized.contains("provisioned_appx_count"));
+        assert!(serialized.contains("disabled_optional_feature_count = 3"));
         assert!(serialized.contains("Windows 11 Pro"));
         assert!(!serialized.contains("C:\\Users\\"));
     }
