@@ -20,8 +20,8 @@ use crate::{
 };
 use serde::Serialize;
 use windows::{
-    core::PCWSTR,
     Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+    core::PCWSTR,
 };
 
 const MOUNT_SCRIPT: &str = r#"
@@ -1319,11 +1319,7 @@ pub fn find_oscdimg() -> Option<PathBuf> {
 
     for variable in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Some(program_files) = std::env::var_os(variable) {
-            roots.push(
-                PathBuf::from(program_files)
-                    .join("Windows Kits")
-                    .join("10"),
-            );
+            roots.push(PathBuf::from(program_files).join("Windows Kits").join("10"));
         }
     }
 
@@ -1335,10 +1331,8 @@ pub fn find_oscdimg() -> Option<PathBuf> {
         .collect::<Vec<_>>();
 
     if let Some(path) = std::env::var_os("PATH") {
-        candidates.extend(
-            std::env::split_paths(&path)
-                .map(|directory| directory.join("oscdimg.exe")),
-        );
+        candidates
+            .extend(std::env::split_paths(&path).map(|directory| directory.join("oscdimg.exe")));
     }
 
     candidates.into_iter().find(|path| path.is_file())
@@ -3534,7 +3528,6 @@ mod driver_directory_tests {
     }
 }
 
-
 #[cfg(test)]
 mod oscdimg_discovery_tests {
     use super::oscdimg_candidates_from_root;
@@ -3554,17 +3547,23 @@ mod oscdimg_discovery_tests {
     fn searches_custom_adk_installation_root() {
         let candidates = oscdimg_candidates_from_root(Path::new(r"D:\Tools\WindowsADK"));
 
-        assert!(candidates.contains(&Path::new(
-            r"D:\Tools\WindowsADK\Deployment Tools\amd64\Oscdimg\oscdimg.exe"
-        ).to_path_buf()));
+        assert!(
+            candidates.contains(
+                &Path::new(r"D:\Tools\WindowsADK\Deployment Tools\amd64\Oscdimg\oscdimg.exe")
+                    .to_path_buf()
+            )
+        );
     }
 
     #[test]
     fn includes_x86_tool_as_a_fallback() {
         let candidates = oscdimg_candidates_from_root(Path::new(r"C:\Windows Kits\10"));
 
-        assert!(candidates.contains(&Path::new(
-            r"C:\Windows Kits\10\Deployment Tools\x86\Oscdimg\oscdimg.exe"
-        ).to_path_buf()));
+        assert!(
+            candidates.contains(
+                &Path::new(r"C:\Windows Kits\10\Deployment Tools\x86\Oscdimg\oscdimg.exe")
+                    .to_path_buf()
+            )
+        );
     }
 }
