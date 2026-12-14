@@ -1469,12 +1469,15 @@ where
     let estimate = ensure_disk_space(
         &workspace,
         &output_parent,
-        media_bytes,
-        install_image_bytes,
-        inspection.install_image_kind,
-        driver_source_bytes,
-        update_source_bytes,
-        (plan.selected_image_indices.len() as u64).saturating_add(boot_image_count),
+        SpaceEstimateInput {
+            media_bytes,
+            install_image_bytes,
+            kind: inspection.install_image_kind,
+            driver_source_bytes,
+            update_source_bytes,
+            target_image_count: (plan.selected_image_indices.len() as u64)
+                .saturating_add(boot_image_count),
+        },
     )?;
     report_progress(BuildProgress {
         stage: BuildStage::CheckingSpace,
@@ -1809,7 +1812,7 @@ where
     }
 
     let manifest = IsoBuildManifest {
-        schema_version: 4,
+        schema_version: 5,
         generated_at_unix_seconds: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -2188,7 +2191,10 @@ mod update_servicing_tests {
 
 #[cfg(test)]
 mod manifest_tests {
-    use super::{BootWimImageManifest, IsoBuildManifest, ManifestImage, file_name_or_fallback};
+    use super::{
+        BootWimImageManifest, IsoBuildManifest, ManifestImage, ManifestUpdatePackage,
+        file_name_or_fallback,
+    };
     use std::path::Path;
 
     fn sample_manifest() -> IsoBuildManifest {
@@ -2392,14 +2398,25 @@ struct SpaceEstimate {
     output_bytes: u64,
 }
 
-fn estimate_space_requirements(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SpaceEstimateInput {
     media_bytes: u64,
     install_image_bytes: u64,
     kind: InstallImageKind,
     driver_source_bytes: u64,
     update_source_bytes: u64,
-    driver_target_image_count: u64,
-) -> SpaceEstimate {
+    target_image_count: u64,
+}
+
+fn estimate_space_requirements(input: SpaceEstimateInput) -> SpaceEstimate {
+    let SpaceEstimateInput {
+        media_bytes,
+        install_image_bytes,
+        kind,
+        driver_source_bytes,
+        update_source_bytes,
+        target_image_count,
+    } = input;
     // ESD обычно сильнее сжат, поэтому закладываем больший запас при
     // преобразовании в WIM. Для WIM также используем запас на реэкспорт.
     let export_multiplier = match kind {
@@ -2512,21 +2529,9 @@ fn same_volume(left: &Path, right: &Path) -> bool {
 fn ensure_disk_space(
     workspace: &Path,
     output_parent: &Path,
-    media_bytes: u64,
-    install_image_bytes: u64,
-    kind: InstallImageKind,
-    driver_source_bytes: u64,
-    update_source_bytes: u64,
-    driver_target_image_count: u64,
+    estimate_input: SpaceEstimateInput,
 ) -> Result<SpaceEstimate, IsoBuilderError> {
-    let estimate = estimate_space_requirements(
-        media_bytes,
-        install_image_bytes,
-        kind,
-        driver_source_bytes,
-        update_source_bytes,
-        driver_target_image_count,
-    );
+    let estimate = estimate_space_requirements(estimate_input);
     let workspace_space = query_volume_space(workspace)?;
     let output_space = query_volume_space(output_parent)?;
 
@@ -2764,14 +2769,14 @@ mod disk_space_tests {
 
     #[test]
     fn estimates_workspace_and_output_separately() {
-        let estimate = estimate_space_requirements(
-            4 * 1024 * 1024 * 1024,
-            5 * 1024 * 1024 * 1024,
-            InstallImageKind::Wim,
-            0,
-            0,
-            1,
-        );
+        let estimate = estimate_space_requirements(SpaceEstimateInput {
+            media_bytes: 4 * 1024 * 1024 * 1024,
+            install_image_bytes: 5 * 1024 * 1024 * 1024,
+            kind: InstallImageKind::Wim,
+            driver_source_bytes: 0,
+            update_source_bytes: 0,
+            target_image_count: 1,
+        });
 
         assert!(estimate.workspace_bytes > 4 * 1024 * 1024 * 1024);
         assert!(estimate.output_bytes > 4 * 1024 * 1024 * 1024);
@@ -2780,8 +2785,22 @@ mod disk_space_tests {
 
     #[test]
     fn esd_export_reserves_more_space_than_wim_export() {
-        let wim = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
-        let esd = estimate_space_requirements(1_000, 1_000, InstallImageKind::Esd, 0, 0, 1);
+        let wim = estimate_space_requirements(SpaceEstimateInput {
+            media_bytes: 1_000,
+            install_image_bytes: 1_000,
+            kind: InstallImageKind::Wim,
+            driver_source_bytes: 0,
+            update_source_bytes: 0,
+            target_image_count: 1,
+        });
+        let esd = estimate_space_requirements(SpaceEstimateInput {
+            media_bytes: 1_000,
+            install_image_bytes: 1_000,
+            kind: InstallImageKind::Esd,
+            driver_source_bytes: 0,
+            update_source_bytes: 0,
+            target_image_count: 1,
+        });
 
         assert!(esd.workspace_bytes > wim.workspace_bytes);
         assert!(esd.output_bytes > wim.output_bytes);
@@ -2791,7 +2810,14 @@ mod disk_space_tests {
     fn driver_source_reserves_space_for_selected_editions() {
         let no_drivers = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
         let with_drivers =
-            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 500, 0, 2);
+            estimate_space_requirements(SpaceEstimateInput {
+            media_bytes: 1_000,
+            install_image_bytes: 1_000,
+            kind: InstallImageKind::Wim,
+            driver_source_bytes: 500,
+            update_source_bytes: 0,
+            target_image_count: 2,
+        });
 
         assert!(with_drivers.workspace_bytes > no_drivers.workspace_bytes);
         assert!(with_drivers.output_bytes > no_drivers.output_bytes);
@@ -2801,7 +2827,14 @@ mod disk_space_tests {
     fn update_source_reserves_space_for_selected_editions() {
         let no_updates = estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 0, 1);
         let with_updates =
-            estimate_space_requirements(1_000, 1_000, InstallImageKind::Wim, 0, 500, 2);
+            estimate_space_requirements(SpaceEstimateInput {
+            media_bytes: 1_000,
+            install_image_bytes: 1_000,
+            kind: InstallImageKind::Wim,
+            driver_source_bytes: 0,
+            update_source_bytes: 500,
+            target_image_count: 2,
+        });
 
         assert!(with_updates.workspace_bytes > no_updates.workspace_bytes);
         assert!(with_updates.output_bytes > no_updates.output_bytes);
@@ -2809,14 +2842,14 @@ mod disk_space_tests {
 
     #[test]
     fn space_estimation_saturates_instead_of_overflowing() {
-        let estimate = estimate_space_requirements(
-            u64::MAX,
-            u64::MAX,
-            InstallImageKind::Esd,
-            u64::MAX,
-            u64::MAX,
-            u64::MAX,
-        );
+        let estimate = estimate_space_requirements(SpaceEstimateInput {
+            media_bytes: u64::MAX,
+            install_image_bytes: u64::MAX,
+            kind: InstallImageKind::Esd,
+            driver_source_bytes: u64::MAX,
+            update_source_bytes: u64::MAX,
+            target_image_count: u64::MAX,
+        });
 
         assert_eq!(estimate.workspace_bytes, u64::MAX);
         assert_eq!(estimate.output_bytes, u64::MAX);
