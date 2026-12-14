@@ -3050,4 +3050,3 @@ mod driver_directory_tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
-
