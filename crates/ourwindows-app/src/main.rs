@@ -650,11 +650,12 @@ impl OurWindowsApp {
                                                 .wrap(),
                                             );
                                             card.add_space(5.0);
+                                            card.small(format!(
+                                                "{} · Том {}",
+                                                candidate.drive_kind.label(),
+                                                candidate.drive_root.display()
+                                            ));
                                             card.horizontal_wrapped(|card| {
-                                                card.small(format!(
-                                                    "Том: {}",
-                                                    candidate.drive_root.display()
-                                                ));
                                                 if let Some(modified) = candidate.modified
                                                     && let Ok(age) =
                                                         std::time::SystemTime::now()
