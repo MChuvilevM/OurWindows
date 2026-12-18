@@ -3219,7 +3219,7 @@ fn create_iso_with_imapi2(
 fn install_laptop_profile_files(media_directory: &Path) -> Result<(), IsoBuilderError> {
     let answer_file = media_directory.join("autounattend.xml");
     if answer_file.exists() { return Err(IsoBuilderError::LaptopProfileAnswerFileConflict); }
-    let scripts_directory = media_directory.join("sources").join("$OEM$").join("$").join("Setup").join("Scripts");
+    let scripts_directory = media_directory.join("sources").join("$OEM$").join("\u{24}\u{24}").join("Setup").join("Scripts");
     fs::create_dir_all(&scripts_directory)?;
     fs::write(scripts_directory.join("SetupComplete.cmd"), LAPTOP_PROFILE_SETUP_COMPLETE.as_bytes())?;
     fs::write(scripts_directory.join("OurWindows-LaptopProfile.ps1"), LAPTOP_PROFILE_POWERSHELL.as_bytes())?;
