@@ -3232,7 +3232,7 @@ fn install_laptop_profile_files(media_directory: &Path) -> Result<(), IsoBuilder
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%WINDIR%\Setup\Scripts\OurWindows-LaptopProfile.ps1"</CommandLine>
+          <CommandLine>cmd.exe /c %WINDIR%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File %WINDIR%\Setup\Scripts\OurWindows-LaptopProfile.ps1</CommandLine>
           <Description>Применение профиля электропитания ноутбука OurWindows</Description>
           <WillReboot>Never</WillReboot>
         </SynchronousCommand>
