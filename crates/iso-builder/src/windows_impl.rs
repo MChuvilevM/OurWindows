@@ -3287,6 +3287,99 @@ fn install_laptop_profile_files(media_directory: &Path) -> Result<(), IsoBuilder
     Ok(())
 }
 
+
+#[cfg(test)]
+mod laptop_profile_tests {
+    use super::install_laptop_profile_files;
+    use crate::IsoBuilderError;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temporary_directory() -> PathBuf {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "ourwindows-laptop-profile-{}-{timestamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn scripts_directory(media_directory: &std::path::Path) -> PathBuf {
+        media_directory
+            .join("sources")
+            .join("$OEM$")
+            .join("\u{24}\u{24}")
+            .join("Setup")
+            .join("Scripts")
+    }
+
+    #[test]
+    fn creates_unattend_and_setup_scripts() {
+        let root = temporary_directory();
+        let media = root.join("media");
+        fs::create_dir_all(&media).unwrap();
+
+        install_laptop_profile_files(&media).unwrap();
+
+        let scripts = scripts_directory(&media);
+        assert!(media.join("autounattend.xml").is_file());
+        assert!(scripts.join("SetupComplete.cmd").is_file());
+        assert!(scripts.join("OurWindows-LaptopProfile.ps1").is_file());
+        let unattend = fs::read_to_string(media.join("autounattend.xml")).unwrap();
+        assert!(unattend.contains("FirstLogonCommands"));
+        assert!(unattend.contains("processorArchitecture=\"amd64\""));
+        assert!(unattend.contains("processorArchitecture=\"arm64\""));
+        assert!(unattend.contains("processorArchitecture=\"x86\""));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preserves_existing_unattend_file() {
+        let root = temporary_directory();
+        let media = root.join("media");
+        fs::create_dir_all(&media).unwrap();
+        let answer_file = media.join("autounattend.xml");
+        fs::write(&answer_file, b"user answer file").unwrap();
+
+        let error = install_laptop_profile_files(&media).unwrap_err();
+
+        assert!(matches!(
+            error,
+            IsoBuilderError::LaptopProfileAnswerFileConflict
+        ));
+        assert_eq!(fs::read(&answer_file).unwrap(), b"user answer file");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preserves_existing_setup_complete_script() {
+        let root = temporary_directory();
+        let media = root.join("media");
+        let scripts = scripts_directory(&media);
+        fs::create_dir_all(&scripts).unwrap();
+        let setup_complete = scripts.join("SetupComplete.cmd");
+        fs::write(&setup_complete, b"vendor script").unwrap();
+
+        let error = install_laptop_profile_files(&media).unwrap_err();
+
+        assert!(matches!(
+            error,
+            IsoBuilderError::LaptopProfileScriptConflict(_)
+        ));
+        assert_eq!(fs::read(&setup_complete).unwrap(), b"vendor script");
+        assert!(!media.join("autounattend.xml").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
 fn create_boot_order_file(
     media_directory: &Path,
     workspace_directory: &Path,
