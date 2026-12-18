@@ -3287,7 +3287,6 @@ fn install_laptop_profile_files(media_directory: &Path) -> Result<(), IsoBuilder
     Ok(())
 }
 
-
 #[cfg(test)]
 mod laptop_profile_tests {
     use super::install_laptop_profile_files;
