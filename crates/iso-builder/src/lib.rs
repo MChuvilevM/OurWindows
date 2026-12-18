@@ -395,6 +395,8 @@ pub enum IsoBuilderError {
         "в исходном ISO уже есть autounattend.xml. Для профиля ноутбука требуется объединить его настройки вручную; исходный файл не будет перезаписан"
     )]
     LaptopProfileAnswerFileConflict,
+    #[error("OEM-сценарий уже существует и не будет перезаписан: {0}")]
+    LaptopProfileScriptConflict(PathBuf),
     #[error("не найден oscdimg.exe для резервного создания ISO")]
     OscdimgNotFound,
     #[error("не удалось определить букву диска смонтированного ISO")]

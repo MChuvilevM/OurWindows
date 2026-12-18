@@ -3237,11 +3237,18 @@ fn install_laptop_profile_files(media_directory: &Path) -> Result<(), IsoBuilder
     if answer_file.exists() {
         return Err(IsoBuilderError::LaptopProfileAnswerFileConflict);
     }
-    let scripts_directory = media_directory.join("sources")
+    let scripts_directory = media_directory
+        .join("sources")
         .join("$OEM$")
         .join("\u{24}\u{24}")
         .join("Setup")
         .join("Scripts");
+    for file_name in ["SetupComplete.cmd", "OurWindows-LaptopProfile.ps1"] {
+        let path = scripts_directory.join(file_name);
+        if path.exists() {
+            return Err(IsoBuilderError::LaptopProfileScriptConflict(path));
+        }
+    }
     fs::create_dir_all(&scripts_directory)?;
     fs::write(
         scripts_directory.join("SetupComplete.cmd"),
