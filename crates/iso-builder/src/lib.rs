@@ -391,7 +391,9 @@ pub enum IsoBuilderError {
     DismNotFound,
     #[error("встроенный механизм IMAPI2 не смог создать ISO: {0}")]
     Imapi2Failed(String),
-    #[error("в исходном ISO уже есть autounattend.xml. Для профиля ноутбука требуется объединить его настройки вручную; исходный файл не будет перезаписан")]
+    #[error(
+        "в исходном ISO уже есть autounattend.xml. Для профиля ноутбука требуется объединить его настройки вручную; исходный файл не будет перезаписан"
+    )]
     LaptopProfileAnswerFileConflict,
     #[error("не найден oscdimg.exe для резервного создания ISO")]
     OscdimgNotFound,

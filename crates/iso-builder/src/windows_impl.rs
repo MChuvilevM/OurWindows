@@ -3071,7 +3071,6 @@ where
     Ok(())
 }
 
-
 const IMAPI2_CREATE_ISO_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 $media = $env:OURWINDOWS_MEDIA_ROOT
@@ -3192,14 +3191,23 @@ fn create_iso_with_imapi2(
     fs::write(&script_path, IMAPI2_CREATE_ISO_SCRIPT)?;
     let output = Command::new("powershell.exe")
         .args([
-            OsStr::new("-NoLogo"), OsStr::new("-NoProfile"), OsStr::new("-NonInteractive"),
-            OsStr::new("-ExecutionPolicy"), OsStr::new("Bypass"), OsStr::new("-File"),
+            OsStr::new("-NoLogo"),
+            OsStr::new("-NoProfile"),
+            OsStr::new("-NonInteractive"),
+            OsStr::new("-ExecutionPolicy"),
+            OsStr::new("Bypass"),
+            OsStr::new("-File"),
             script_path.as_os_str(),
         ])
         .env("OURWINDOWS_MEDIA_ROOT", media_directory)
         .env("OURWINDOWS_ISO_OUTPUT", output_iso)
         .env("OURWINDOWS_IMAPI_WORKSPACE", workspace_directory)
-        .env("OURWINDOWS_ISO_LABEL", volume_label.filter(|label| !label.trim().is_empty()).unwrap_or("OURWINDOWS"))
+        .env(
+            "OURWINDOWS_ISO_LABEL",
+            volume_label
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or("OURWINDOWS"),
+        )
         .env("OURWINDOWS_HAS_BIOS", if has_bios_boot { "1" } else { "0" })
         .env("OURWINDOWS_HAS_UEFI", if has_uefi_boot { "1" } else { "0" })
         .output()
@@ -3207,22 +3215,42 @@ fn create_iso_with_imapi2(
     if !output.status.success() {
         let _ = fs::remove_file(output_iso);
         return Err(IsoBuilderError::Imapi2Failed(
-            format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)).trim().to_owned(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .trim()
+            .to_owned(),
         ));
     }
     if !output_iso.is_file() {
-        return Err(IsoBuilderError::Imapi2Failed("PowerShell завершился успешно, но ISO не найден.".to_owned()));
+        return Err(IsoBuilderError::Imapi2Failed(
+            "PowerShell завершился успешно, но ISO не найден.".to_owned(),
+        ));
     }
     Ok(())
 }
 
 fn install_laptop_profile_files(media_directory: &Path) -> Result<(), IsoBuilderError> {
     let answer_file = media_directory.join("autounattend.xml");
-    if answer_file.exists() { return Err(IsoBuilderError::LaptopProfileAnswerFileConflict); }
-    let scripts_directory = media_directory.join("sources").join("$OEM$").join("\u{24}\u{24}").join("Setup").join("Scripts");
+    if answer_file.exists() {
+        return Err(IsoBuilderError::LaptopProfileAnswerFileConflict);
+    }
+    let scripts_directory = media_directory.join("sources")
+        .join("$OEM$")
+        .join("\u{24}\u{24}")
+        .join("Setup")
+        .join("Scripts");
     fs::create_dir_all(&scripts_directory)?;
-    fs::write(scripts_directory.join("SetupComplete.cmd"), LAPTOP_PROFILE_SETUP_COMPLETE.as_bytes())?;
-    fs::write(scripts_directory.join("OurWindows-LaptopProfile.ps1"), LAPTOP_PROFILE_POWERSHELL.as_bytes())?;
+    fs::write(
+        scripts_directory.join("SetupComplete.cmd"),
+        LAPTOP_PROFILE_SETUP_COMPLETE.as_bytes(),
+    )?;
+    fs::write(
+        scripts_directory.join("OurWindows-LaptopProfile.ps1"),
+        LAPTOP_PROFILE_POWERSHELL.as_bytes(),
+    )?;
 
     let mut components = String::new();
     for architecture in ["amd64", "arm64", "x86"] {
