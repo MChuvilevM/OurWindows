@@ -1,8 +1,8 @@
 //! Подготовка пользовательского установочного ISO из исходного ISO Windows.
 //!
 //! Исходный образ открывается только для чтения. Все рабочие файлы создаются
-//! отдельно. Изменение образа выполняется DISM, создание загрузочного ISO —
-//! oscdimg из Windows ADK.
+//! отдельно. Изменение образа выполняется DISM, создание ISO — встроенным
+//! Windows IMAPI2; oscdimg остаётся необязательным резервным механизмом.
 
 mod dism;
 mod inventory;
@@ -96,7 +96,9 @@ pub struct IsoBuildPlan {
     pub workspace_directory: PathBuf,
     /// Путь итогового ISO. Существующие файлы не перезаписываются.
     pub output_iso: PathBuf,
-    /// Путь к oscdimg.exe. Если не задан, используется поиск в Windows ADK.
+    /// Включить базовый профиль электропитания для ноутбуков в устанавливаемую Windows.
+    pub laptop_profile: bool,
+    /// Необязательный путь к oscdimg.exe. Используется только если встроенный IMAPI2 не сработал.
     pub oscdimg_path: Option<PathBuf>,
 }
 
@@ -387,9 +389,11 @@ pub enum IsoBuilderError {
     BootPathContainsSpaces(PathBuf),
     #[error("не удалось найти DISM.exe в Windows")]
     DismNotFound,
-    #[error(
-        "не найден oscdimg.exe. Установите компонент Windows ADK «Deployment Tools» или выберите oscdimg.exe вручную"
-    )]
+    #[error("встроенный механизм IMAPI2 не смог создать ISO: {0}")]
+    Imapi2Failed(String),
+    #[error("в исходном ISO уже есть autounattend.xml. Для профиля ноутбука требуется объединить его настройки вручную; исходный файл не будет перезаписан")]
+    LaptopProfileAnswerFileConflict,
+    #[error("не найден oscdimg.exe для резервного создания ISO")]
     OscdimgNotFound,
     #[error("не удалось определить букву диска смонтированного ISO")]
     MountedVolumeNotFound,
@@ -432,7 +436,7 @@ pub fn inspect_iso(source_iso: &Path) -> Result<IsoInspection, IsoBuilderError> 
     windows_impl::inspect_iso(source_iso)
 }
 
-/// Ищет oscdimg.exe в типовых каталогах Windows ADK.
+/// Ищет необязательный oscdimg.exe для резервного создания ISO.
 pub fn find_oscdimg() -> Option<PathBuf> {
     windows_impl::find_oscdimg()
 }

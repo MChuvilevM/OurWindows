@@ -1459,8 +1459,7 @@ where
         .oscdimg_path
         .clone()
         .or_else(find_oscdimg)
-        .filter(|path| path.is_file())
-        .ok_or(IsoBuilderError::OscdimgNotFound)?;
+        .filter(|path| path.is_file());
 
     let output_parent = plan
         .output_iso
@@ -1477,6 +1476,9 @@ where
     let mut mounted = MountedIso::mount(&source_iso)?;
     let dism = DismClient::discover()?;
     let (inspection, source_install_image) = inspect_mounted_iso(&mounted, &dism)?;
+    if plan.laptop_profile && mounted.root.join("autounattend.xml").exists() {
+        return Err(IsoBuilderError::LaptopProfileAnswerFileConflict);
+    }
     validate_selected_images(&inspection.images, &plan.selected_image_indices)?;
     let boot_image_count = if driver_source.is_some() {
         dism.get_images(&mounted.root.join("sources").join("boot.wim"))?
@@ -1592,6 +1594,9 @@ where
 
     let destination_wim = media_directory.join("sources").join("install.wim");
     let selected_images = select_images(&inspection.images, &plan.selected_image_indices);
+    if plan.laptop_profile {
+        install_laptop_profile_files(&media_directory)?;
+    }
 
     report_progress(BuildProgress {
         stage: BuildStage::ExportingImages,
@@ -1785,26 +1790,50 @@ where
 
     report_progress(BuildProgress {
         stage: BuildStage::CreatingIso,
-        message: "Подготовка порядка загрузки и создание ISO через oscdimg".to_owned(),
+        message: "Создание ISO встроенным механизмом Windows IMAPI2".to_owned(),
         completed: None,
         total: None,
     });
 
-    let boot_order_file = create_boot_order_file(&media_directory, &workspace)?;
     let temporary_output = TemporaryIsoOutput::new(&canonical_output)?;
-    create_bootable_iso(
-        &oscdimg,
+    let native_result = create_iso_with_imapi2(
         &media_directory,
         temporary_output.path(),
-        &boot_order_file,
+        &workspace,
+        inspection.volume_label.as_deref(),
         inspection.has_bios_boot,
         inspection.has_uefi_boot,
-    )?;
+    );
+
+    if let Err(native_error) = native_result {
+        if let Some(oscdimg) = oscdimg.as_deref() {
+            report_progress(BuildProgress {
+                stage: BuildStage::CreatingIso,
+                message: format!(
+                    "IMAPI2 не сработал ({native_error}). Используется доступный oscdimg как резервный механизм."
+                ),
+                completed: None,
+                total: None,
+            });
+            let _ = fs::remove_file(temporary_output.path());
+            let boot_order_file = create_boot_order_file(&media_directory, &workspace)?;
+            create_bootable_iso(
+                oscdimg,
+                &media_directory,
+                temporary_output.path(),
+                &boot_order_file,
+                inspection.has_bios_boot,
+                inspection.has_uefi_boot,
+            )?;
+        } else {
+            return Err(native_error);
+        }
+    }
 
     let output_size_bytes = fs::metadata(temporary_output.path())?.len();
     if output_size_bytes == 0 {
         return Err(IsoBuilderError::VerificationFailed(
-            "oscdimg создал пустой файл".to_owned(),
+            "механизм создания ISO создал пустой файл".to_owned(),
         ));
     }
 
@@ -3039,6 +3068,187 @@ where
             });
         }
     }
+    Ok(())
+}
+
+
+const IMAPI2_CREATE_ISO_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$media = $env:OURWINDOWS_MEDIA_ROOT
+$output = $env:OURWINDOWS_ISO_OUTPUT
+$workspace = $env:OURWINDOWS_IMAPI_WORKSPACE
+$label = $env:OURWINDOWS_ISO_LABEL
+$hasBios = $env:OURWINDOWS_HAS_BIOS -eq '1'
+$hasUefi = $env:OURWINDOWS_HAS_UEFI -eq '1'
+if (-not $hasBios -and -not $hasUefi) { throw 'В исходном ISO не найден BIOS- или UEFI-загрузчик.' }
+
+$image = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
+$image.FileSystemsToCreate = 5
+$image.UDFRevision = 0x102
+$image.VolumeName = $label
+$image.WorkingDirectory = $workspace
+$image.StageFiles = $false
+$image.Root.AddTree($media, $false)
+$bootOptions = @()
+$bootStreams = @()
+
+function New-BootOptions([string]$path, [int]$platform) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Не найден загрузочный файл: $path" }
+    $stream = New-Object -ComObject ADODB.Stream
+    $stream.Type = 1
+    $stream.Open()
+    $stream.LoadFromFile($path)
+    $options = New-Object -ComObject IMAPI2FS.BootOptions
+    $options.Manufacturer = 'Microsoft'
+    $options.PlatformId = $platform
+    $options.Emulation = 0
+    $options.AssignBootImage($stream)
+    $script:bootStreams += $stream
+    return $options
+}
+if ($hasBios) { $bootOptions += New-BootOptions (Join-Path $media 'boot\etfsboot.com') 0 }
+if ($hasUefi) { $bootOptions += New-BootOptions (Join-Path $media 'efi\microsoft\boot\efisys.bin') 239 }
+$image.BootImageOptionsArray = $bootOptions
+$result = $image.CreateResultImage()
+$imageStream = $result.ImageStream
+$outputStream = [System.IO.File]::Create($output)
+$readCount = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(4)
+$buffer = New-Object byte[] (1024 * 1024)
+try {
+    while ($true) {
+        [System.Runtime.InteropServices.Marshal]::WriteInt32($readCount, 0)
+        $imageStream.Read($buffer, $buffer.Length, $readCount)
+        $count = [System.Runtime.InteropServices.Marshal]::ReadInt32($readCount)
+        if ($count -le 0) { break }
+        $outputStream.Write($buffer, 0, $count)
+    }
+    $outputStream.Flush($true)
+}
+finally {
+    [System.Runtime.InteropServices.Marshal]::FreeHGlobal($readCount)
+    $outputStream.Dispose()
+    foreach ($stream in $bootStreams) { try { $stream.Close() } catch {} }
+}
+if (-not (Test-Path -LiteralPath $output -PathType Leaf) -or (Get-Item -LiteralPath $output).Length -eq 0) { throw 'IMAPI2 не сформировал итоговый ISO.' }
+"#;
+
+const LAPTOP_PROFILE_SETUP_COMPLETE: &str = r#"@echo off
+setlocal
+"%WINDIR%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%WINDIR%\Setup\Scripts\OurWindows-LaptopProfile.ps1"
+exit /b 0
+"#;
+
+const LAPTOP_PROFILE_POWERSHELL: &str = r#"
+$ErrorActionPreference = 'Stop'
+$stateDirectory = Join-Path $env:ProgramData 'OurWindows'
+$logPath = Join-Path $stateDirectory 'LaptopProfile.log'
+$markerPath = Join-Path $stateDirectory 'LaptopProfile.applied'
+New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
+function Write-ProfileLog([string]$message) {
+    Add-Content -LiteralPath $logPath -Value ('[{0}] {1}' -f (Get-Date -Format 's'), $message) -Encoding UTF8
+}
+if (Test-Path -LiteralPath $markerPath) { exit 0 }
+try {
+    $battery = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue
+    if (-not $battery) {
+        Write-ProfileLog 'Профиль пропущен: аккумулятор не обнаружен.'
+        Set-Content -LiteralPath $markerPath -Value 'skipped-no-battery' -Encoding ASCII
+        exit 0
+    }
+    $powercfg = Join-Path $env:SystemRoot 'System32\powercfg.exe'
+    function Invoke-PowerCfg([string[]]$arguments) {
+        & $powercfg @arguments
+        if ($LASTEXITCODE -ne 0) { throw ('powercfg завершился с кодом {0}: {1}' -f $LASTEXITCODE, ($arguments -join ' ')) }
+    }
+    $scheme = 'SCHEME_BALANCED'
+    Invoke-PowerCfg @('/setacvalueindex', $scheme, 'SUB_VIDEO', 'VIDEOIDLE', '600')
+    Invoke-PowerCfg @('/setdcvalueindex', $scheme, 'SUB_VIDEO', 'VIDEOIDLE', '300')
+    Invoke-PowerCfg @('/setacvalueindex', $scheme, 'SUB_SLEEP', 'STANDBYIDLE', '1800')
+    Invoke-PowerCfg @('/setdcvalueindex', $scheme, 'SUB_SLEEP', 'STANDBYIDLE', '900')
+    Invoke-PowerCfg @('/setacvalueindex', $scheme, 'SUB_SLEEP', 'HIBERNATEIDLE', '10800')
+    Invoke-PowerCfg @('/setdcvalueindex', $scheme, 'SUB_SLEEP', 'HIBERNATEIDLE', '3600')
+    Invoke-PowerCfg @('/setacvalueindex', $scheme, 'SUB_BUTTONS', 'LIDACTION', '1')
+    Invoke-PowerCfg @('/setdcvalueindex', $scheme, 'SUB_BUTTONS', 'LIDACTION', '1')
+    Invoke-PowerCfg @('/setdcvalueindex', $scheme, 'SUB_ENERGYSAVER', 'ESBATTTHRESHOLD', '20')
+    Invoke-PowerCfg @('/setactive', $scheme)
+    Write-ProfileLog 'Профиль ноутбука применён: Balanced, экран/сон/гибернация, крышка, Energy Saver 20%.'
+    Set-Content -LiteralPath $markerPath -Value 'applied' -Encoding ASCII
+}
+catch {
+    Write-ProfileLog ('Ошибка применения профиля: ' + $_.Exception.Message)
+    exit 1
+}
+"#;
+
+fn create_iso_with_imapi2(
+    media_directory: &Path,
+    output_iso: &Path,
+    workspace_directory: &Path,
+    volume_label: Option<&str>,
+    has_bios_boot: bool,
+    has_uefi_boot: bool,
+) -> Result<(), IsoBuilderError> {
+    let script_path = workspace_directory.join("create-iso-imapi2.ps1");
+    fs::write(&script_path, IMAPI2_CREATE_ISO_SCRIPT)?;
+    let output = Command::new("powershell.exe")
+        .args([
+            OsStr::new("-NoLogo"), OsStr::new("-NoProfile"), OsStr::new("-NonInteractive"),
+            OsStr::new("-ExecutionPolicy"), OsStr::new("Bypass"), OsStr::new("-File"),
+            script_path.as_os_str(),
+        ])
+        .env("OURWINDOWS_MEDIA_ROOT", media_directory)
+        .env("OURWINDOWS_ISO_OUTPUT", output_iso)
+        .env("OURWINDOWS_IMAPI_WORKSPACE", workspace_directory)
+        .env("OURWINDOWS_ISO_LABEL", volume_label.filter(|label| !label.trim().is_empty()).unwrap_or("OURWINDOWS"))
+        .env("OURWINDOWS_HAS_BIOS", if has_bios_boot { "1" } else { "0" })
+        .env("OURWINDOWS_HAS_UEFI", if has_uefi_boot { "1" } else { "0" })
+        .output()
+        .map_err(|error| IsoBuilderError::Imapi2Failed(error.to_string()))?;
+    if !output.status.success() {
+        let _ = fs::remove_file(output_iso);
+        return Err(IsoBuilderError::Imapi2Failed(
+            format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)).trim().to_owned(),
+        ));
+    }
+    if !output_iso.is_file() {
+        return Err(IsoBuilderError::Imapi2Failed("PowerShell завершился успешно, но ISO не найден.".to_owned()));
+    }
+    Ok(())
+}
+
+fn install_laptop_profile_files(media_directory: &Path) -> Result<(), IsoBuilderError> {
+    let answer_file = media_directory.join("autounattend.xml");
+    if answer_file.exists() { return Err(IsoBuilderError::LaptopProfileAnswerFileConflict); }
+    let scripts_directory = media_directory.join("sources").join("$OEM$").join("$").join("Setup").join("Scripts");
+    fs::create_dir_all(&scripts_directory)?;
+    fs::write(scripts_directory.join("SetupComplete.cmd"), LAPTOP_PROFILE_SETUP_COMPLETE.as_bytes())?;
+    fs::write(scripts_directory.join("OurWindows-LaptopProfile.ps1"), LAPTOP_PROFILE_POWERSHELL.as_bytes())?;
+
+    let mut components = String::new();
+    for architecture in ["amd64", "arm64", "x86"] {
+        components.push_str(&format!(
+            r#"
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="{architecture}" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <FirstLogonCommands>
+        <SynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%WINDIR%\Setup\Scripts\OurWindows-LaptopProfile.ps1"</CommandLine>
+          <Description>Применение профиля электропитания ноутбука OurWindows</Description>
+          <WillReboot>Never</WillReboot>
+        </SynchronousCommand>
+      </FirstLogonCommands>
+    </component>"#
+        ));
+    }
+    let unattend = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+  <settings pass="oobeSystem">{components}
+  </settings>
+</unattend>
+"#
+    );
+    fs::write(answer_file, unattend.as_bytes())?;
     Ok(())
 }
 
