@@ -3082,7 +3082,7 @@ $hasUefi = $env:OURWINDOWS_HAS_UEFI -eq '1'
 if (-not $hasBios -and -not $hasUefi) { throw 'В исходном ISO не найден BIOS- или UEFI-загрузчик.' }
 
 $image = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
-$image.FileSystemsToCreate = 5
+$image.FileSystemsToCreate = 4
 $image.UDFRevision = 0x102
 $image.VolumeName = $label
 $image.WorkingDirectory = $workspace
