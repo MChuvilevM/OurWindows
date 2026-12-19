@@ -46,6 +46,7 @@ struct OurWindowsApp {
     iso_source_path: String,
     iso_workspace_path: String,
     iso_output_path: String,
+    iso_laptop_profile: bool,
     iso_oscdimg_path: String,
     iso_inspection: Option<IsoInspection>,
     iso_selected_image_indices: Vec<u32>,
@@ -158,6 +159,7 @@ impl Default for OurWindowsApp {
             iso_source_path: String::new(),
             iso_workspace_path: String::new(),
             iso_output_path: String::new(),
+            iso_laptop_profile: false,
             iso_oscdimg_path: find_oscdimg()
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_default(),
@@ -1087,11 +1089,11 @@ impl OurWindowsApp {
             self.start_iso_picker(IsoPickerKind::OutputIso);
         }
 
-        ui.label("oscdimg.exe (Windows ADK, можно оставить пустым для автопоиска)");
+        ui.label("Резервный механизм создания ISO (необязательно)");
         if iso_path_picker_row(
             ui,
             &mut self.iso_oscdimg_path,
-            "Автоматический поиск в Windows ADK",
+            "Автоматический поиск oscdimg.exe (если установлен)",
             "Обзор...",
             96.0,
             !self.iso_worker_running,
@@ -1112,6 +1114,12 @@ impl OurWindowsApp {
         }
         ui.small("Будут обработаны INF-пакеты во всех подпапках. DISM проверяет применимость и подпись; неподписанные x64-драйверы не форсируются. Рекурсивный импорт может увеличить WIM, поэтому выбирайте только нужный набор.");
         ui.small("Одна папка INF-драйверов применяется к выбранным редакциям install.wim и ко всем индексам sources/boot.wim (Windows Setup/WinPE). DISM проверяет применимость и подпись для каждого образа.");
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.heading("Профиль устанавливаемой Windows");
+        ui.checkbox(&mut self.iso_laptop_profile, "Для ноутбуков");
+        ui.small("Включает сбалансированную схему питания, раздельные тайм-ауты экрана и сна для сети и батареи, сон при закрытии крышки и автоматическую экономию энергии при 20% заряда. Настройки применяются при установке Windows; на устройствах без батареи профиль пропускается.");
 
         ui.add_space(8.0);
         ui.label("Манифест CAB/MSU-обновлений (необязательно)");
@@ -1484,6 +1492,7 @@ impl OurWindowsApp {
             },
             workspace_directory: PathBuf::from(self.iso_workspace_path.trim()),
             output_iso: PathBuf::from(self.iso_output_path.trim()),
+            laptop_profile: self.iso_laptop_profile,
             oscdimg_path: if self.iso_oscdimg_path.trim().is_empty() {
                 None
             } else {
