@@ -1937,8 +1937,11 @@ where
         volume_label: inspection.volume_label.clone(),
         has_bios_boot: inspection.has_bios_boot,
         has_uefi_boot: inspection.has_uefi_boot,
-        oscdimg_file: file_name_or_fallback(&oscdimg, "oscdimg.exe"),
-        oscdimg_version: file_version(&oscdimg),
+        oscdimg_file: oscdimg
+            .as_deref()
+            .map(|path| file_name_or_fallback(path, "oscdimg.exe"))
+            .unwrap_or_else(|| "IMAPI2".to_owned()),
+        oscdimg_version: oscdimg.as_deref().and_then(file_version),
         dism_file: file_name_or_fallback(&dism.executable, "Dism.exe"),
         dism_version: file_version(&dism.executable),
         inventory_file: file_name_or_fallback(&inventory_path, "image-inventory.toml"),
